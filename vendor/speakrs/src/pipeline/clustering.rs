@@ -339,7 +339,12 @@ pub(crate) fn select_speaker_weights(
     }
 
     let clean_col = clean_masks.column(speaker_idx);
-    let use_clean = should_use_clean_mask(&clean_col, mask_col.len(), audio_len, min_num_samples);
+    let use_clean = should_use_clean_mask(
+        clean_col.iter().sum(),
+        mask_col.len(),
+        audio_len,
+        min_num_samples,
+    );
     if use_clean {
         Some(clean_col.iter().copied().collect())
     } else {
@@ -373,11 +378,7 @@ pub(crate) fn write_speaker_mask_to_slice(
         }
     }
 
-    // inline should_use_clean_mask logic
-    let use_clean = audio_len > 0 && {
-        let min_mask_frames = (nrows * min_num_samples).div_ceil(audio_len) as f32;
-        clean_sum > min_mask_frames
-    };
+    let use_clean = should_use_clean_mask(clean_sum, nrows, audio_len, min_num_samples);
 
     let copy_len = nrows.min(dest.len());
     if use_clean {

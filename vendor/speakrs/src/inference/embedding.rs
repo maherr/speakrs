@@ -34,7 +34,7 @@ pub(crate) use chunk::{ChunkEmbeddingSession, ChunkResourceBundle, ChunkSessionI
 #[cfg(feature = "coreml")]
 use paths::fp32_coreml_path;
 use paths::{
-    multi_mask_model_paths, read_min_num_samples, select_mask, split_fbank_batched_model_path,
+    multi_mask_model_paths, read_min_num_samples, split_fbank_batched_model_path,
     split_fbank_model_path, split_tail_model_path,
 };
 use tensor::{
@@ -360,19 +360,32 @@ fn take_batch_verify_quota(batch_len: usize) -> usize {
     }
 }
 
-/// Decide whether clean mask has enough weight, working directly on column views
+fn select_mask<'a>(
+    mask: &'a [f32],
+    clean_mask: Option<&'a [f32]>,
+    num_samples: usize,
+    min_num_samples: usize,
+) -> &'a [f32] {
+    clean_mask
+        .filter(|clean| {
+            clean.len() == mask.len()
+                && should_use_clean_mask(
+                    clean.iter().sum(),
+                    mask.len(),
+                    num_samples,
+                    min_num_samples,
+                )
+        })
+        .unwrap_or(mask)
+}
+
 pub(crate) fn should_use_clean_mask(
-    clean_col: &ndarray::ArrayView1<f32>,
+    clean_weight: f32,
     mask_len: usize,
     num_samples: usize,
     min_num_samples: usize,
 ) -> bool {
-    if num_samples == 0 {
-        return false;
-    }
-    let min_mask_frames = (mask_len * min_num_samples).div_ceil(num_samples) as f32;
-    let clean_weight: f32 = clean_col.iter().copied().sum();
-    clean_weight > min_mask_frames
+    num_samples > 0 && clean_weight > (mask_len * min_num_samples).div_ceil(num_samples) as f32
 }
 
 #[cfg(test)]
@@ -380,22 +393,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn select_mask_prefers_clean_mask_when_it_is_long_enough() {
-        let mask = [1.0, 1.0, 1.0, 0.0];
-        let clean = [1.0, 1.0, 1.0, 0.0];
-
-        let selected = select_mask(&mask, Some(&clean), 16_000, 6_000);
-
-        assert_eq!(selected, clean);
-    }
-
-    #[test]
-    fn select_mask_falls_back_to_full_mask_when_clean_mask_is_too_short() {
-        let mask = [1.0, 1.0, 1.0, 0.0];
-        let clean = [1.0, 0.0, 0.0, 0.0];
-
-        let selected = select_mask(&mask, Some(&clean), 16_000, 6_000);
-
-        assert_eq!(selected, mask);
+    fn clean_mask_needs_more_than_the_rounded_minimum() {
+        let mask = [1.0; 8];
+        for samples in 0..=16 {
+            for minimum in 0..=16 {
+                for active in 0..=8 {
+                    let mut clean = [0.0; 8];
+                    clean[..active].fill(1.0);
+                    let chosen = select_mask(&mask, Some(&clean), samples, minimum);
+                    let sufficient =
+                        active > 0 && (active - 1) * samples >= 8 * minimum && samples > 0;
+                    assert_eq!(std::ptr::eq(chosen, &clean[..]), sufficient);
+                }
+            }
+        }
+        assert_eq!(select_mask(&mask, Some(&[0.0]), 16, 0), mask);
+        assert_eq!(select_mask(&mask, None, 16, 0), mask);
     }
 }

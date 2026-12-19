@@ -145,7 +145,7 @@ impl EmbeddingModel {
             let mask_col = segmentations.column(speaker_idx);
             let clean_col = clean_masks.column(speaker_idx);
             let use_clean = should_use_clean_mask(
-                &clean_col,
+                clean_col.iter().sum(),
                 mask_col.len(),
                 num_samples,
                 self.meta.min_num_samples,

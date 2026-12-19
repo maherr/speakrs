@@ -45,26 +45,3 @@ pub(super) fn fp32_coreml_path(model_path: &Path) -> PathBuf {
 pub(super) fn read_min_num_samples(path: &Path) -> Option<usize> {
     fs::read_to_string(path).ok()?.trim().parse().ok()
 }
-
-pub(super) fn select_mask<'a>(
-    mask: &'a [f32],
-    clean_mask: Option<&'a [f32]>,
-    num_samples: usize,
-    min_num_samples: usize,
-) -> &'a [f32] {
-    let Some(clean_mask) = clean_mask else {
-        return mask;
-    };
-
-    if clean_mask.len() != mask.len() || num_samples == 0 {
-        return mask;
-    }
-
-    let min_mask_frames = (mask.len() * min_num_samples).div_ceil(num_samples) as f32;
-    let clean_weight: f32 = clean_mask.iter().copied().sum();
-    if clean_weight > min_mask_frames {
-        clean_mask
-    } else {
-        mask
-    }
-}
