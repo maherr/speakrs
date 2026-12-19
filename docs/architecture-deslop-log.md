@@ -1,8 +1,8 @@
 # Architecture debt log
 
-**Last updated:** 2026-12-19
+**Last updated:** 2026-12-19 18:08 -0500
 
-**35 opened, 28 paid, 7 carried.** The carried count includes two tooling gaps. The paid changes start after `444271d` and end at `44fe2b8`. This ledger is separate from the candidate commits.
+**35 opened, 29 paid, 6 carried.** The first pass paid 28 candidates after `444271d` and recorded seven carries at `dbbb1f0`. One retry paid C5 as P29 in `fcb2719`. The six remaining items include two tooling gaps. Ledger commits are separate from candidate payments.
 
 ## Review scope
 
@@ -44,6 +44,17 @@ The deletion test favored a single owner for model sets, session lifetime, batch
 | P26 | `972b491` | Resolve the two outstanding rustfmt diffs after the changes. |
 | P27 | `ba7f559` | Share split batching across sequential and concurrent inference. Retain features only for pending masks. |
 | P28 | `44fe2b8` | Use one private timing macro in both model loaders. |
+| P29 | `fcb2719` | Resolve every required file under one snapshot root, then check the complete set before loading. See [C5 retry](#c5-retry). |
+
+## C5 retry
+
+**Paid.** The retry started on a clean `main` at `dbbb1f0`. Both CLI startup and pretrained library loading use `ModelManager::ensure`. Previously the manager kept the first path and discarded later paths. A local cache reference change between lookups could return a stale or incomplete directory. A directory occupying a required file path could also pass the cache check.
+
+The manager now stops on the first mismatched path and checks that every required entry is still a file at the end. It compares logical paths so shared blob symlinks remain valid. It keeps the existing public interface, requested file sets, cache locations and backend selection. There is no automatic retry or extra model fetch. This checks directory consistency at resolution time. It cannot authenticate manually copied files or protect them from later filesystem changes.
+
+- **Mixed revisions.** Disposable cache references changed after the first or ninth lookup. Both previously accepted complete but mixed resolutions now fail with a snapshot error. An incomplete first revision also fails before inference. The retained tests exercise all 68 possible later lookup positions across the three distinct manifests, stop at the mismatch, reject a directory in place of nested CoreML weights and catch removal of a previously resolved file.
+- **Partial directories.** All 11 CPU CLI cases matched their expected outcomes. Complete base and multi-mask sets worked. Removing the optional batch still allowed single-window use. A filter bank plus a multi-mask file without the single tail still fails at initialization. A multi-mask model without the filter bank still fails when features are requested. The retry preserved these existing errors to avoid changing which backend produces embeddings. Failed reload retained the working filter bank. Removing and restoring the batch changed the reported size from 32 to 1 and back.
+- **Isolation.** The retry used locked, offline Cargo builds with an isolated network namespace, synthetic ONNX models and a disposable manifest selecting the installed system OpenBLAS. The tracked static OpenBLAS configuration and both lockfiles are unchanged. The first pass exercised the static build. No live model hub, GPU hardware or upstream reference data was used for the retry.
 
 ## Carried
 
@@ -51,7 +62,6 @@ The deletion test favored a single owner for model sets, session lifetime, batch
 - **C2. CoreML paths** (`vendor/speakrs/src/inference/{coreml,embedding/native,segmentation/parallel}`, `pipeline/chunk_embedding`) The Apple-only paths still duplicate native model lookup and the 589-frame mask loop. Their worker ordering and buffer lifetimes need an Apple runtime. Compare sequential and parallel CoreML runs before consolidating those paths. Check native tracing after the loader change.
 - **C3. CUDA parity** (`vendor/speakrs/src/inference/embedding/{batch,load/sessions}.rs`) Synthetic CPU models verify shape selection. They cannot verify NVIDIA kernels, memory peaks or numerical accuracy. Compare both CUDA modes on the real model set, including full batches, short tails and reloads.
 - **C4. MIGraphX lifetime and cache** (`vendor/speakrs/src/inference/embedding/session.rs`, `src/bin/ort-migraphx-repro.rs`) The cache checks for a nonempty sibling file. The CPU worker fix does not prove cache compatibility or GPU process teardown. Check cold and warm starts, model replacement, memory during reset and process exit with the matching AMD runtime.
-- **C5. Partial model directories** (`vendor/speakrs/src/models.rs`, `inference/embedding/load/sessions.rs`) A hand-built split directory can contain a filter bank and multi-mask file without the single tail. Loading still attempts that tail. Snapshot changes during downloads are also unchecked. Test partial and mixed-revision directories before changing fallback behavior. Forcing a fallback can change which embeddings are used.
 - **C6. Rust Tear coverage** (`tests/`, `vendor/speakrs/src/pipeline/tests.rs`) The available Tear runbook clears TypeScript local hosts on another platform. Its Rust adapter is unqualified here. Replay the mask, stream and reload properties through an admitted Rust adapter when available.
 - **C7. pstack-tdd availability** (`tests/`) The named skill was absent from the installed skill locations. Native test-first checks ran in its place. Verify the skill source outside this repository before using it on the next pass.
 
@@ -69,7 +79,7 @@ The unfiltered run failed on the same 13 absent-file cases before and after the 
 
 ## Verification
 
-- Both manifests passed formatting and all-target Clippy with warnings denied. The root suite passed 6 tests. The dynamic library build with CUDA and MIGraphX passed 60 ordinary tests and 7 doctests. The opt-in native worker test passed separately with ONNX Runtime 1.26.0. The optional metrics suite passed 9 tests. The unfiltered library command remains red for C1.
+- Both manifests passed formatting and all-target Clippy with warnings denied. The root suite passed 6 tests. The dynamic library build with CUDA and MIGraphX passed 62 ordinary tests after the retry (60 on the first pass) and 7 doctests. The opt-in native worker test passed separately with ONNX Runtime 1.26.0. The optional metrics suite passed 9 tests. The unfiltered library command remains red for C1.
 - Checked dynamic loading alone, with each GPU feature separately, with both, and without default features. Confirmed that CoreML still selects Rayon. These are build and resolution checks.
 - Native cases cover 50 flag pairs, 4,440 window layouts and 2,601 threshold combinations. A truncated WAV formerly panicked. A full output device returned a write error with exit status 1.
 - Disposable synthetic ONNX models and WAVs exercised the installed CPU runtime. CLI JSON matched the baseline apart from elapsed time. All four example outputs matched byte for byte. Sequential and concurrent results matched for 16 combinations of durations and session variants plus five split-model cases with three speakers crossing a batch. The two failing-model controls surfaced the originating error.
