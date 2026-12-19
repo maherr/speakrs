@@ -6,7 +6,9 @@ use ort::session::Session;
 
 #[cfg(feature = "coreml")]
 use crate::inference::coreml::{CachedInputShape, SharedCoreMlModel};
-use crate::inference::{ExecutionMode, ModelLoadError, ensure_ort_ready, with_execution_mode};
+use crate::inference::{
+    ExecutionMode, ModelLoadError, ensure_ort_ready, model_session_builder, with_execution_mode,
+};
 use crate::profiling;
 #[cfg(feature = "coreml")]
 mod native;
@@ -180,12 +182,7 @@ impl SegmentationModel {
     }
 
     fn build_session(model_path: &Path) -> Result<Session, ort::Error> {
-        let builder = Session::builder()?
-            .with_independent_thread_pool()?
-            .with_intra_threads(Self::available_threads().min(6))?
-            .with_inter_threads(1)?
-            .with_memory_pattern(true)?;
-        let builder = profiling::enable_ort_profiling(builder, model_path)?;
+        let builder = model_session_builder(model_path, Self::available_threads().min(6))?;
         // Hybrid approach: segmentation ALWAYS runs on CPU regardless of mode.
         // MIGraphX's graph compiler takes 22+ min on this model (single-threaded),
         // while CPU runs it in 0.03s. GPU acceleration is only useful for the

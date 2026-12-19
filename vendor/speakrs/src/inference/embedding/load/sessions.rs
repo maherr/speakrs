@@ -84,7 +84,7 @@ impl LoadedSessions {
 
         let (session, session_elapsed) = timed!(EmbeddingModel::build_session(
             model_path,
-            EmbeddingModel::single_execution_mode(mode)
+            mode
         )?);
         let (primary_batched_session, primary_batched_elapsed) = timed!(
             if primary_batch_size <= 1 {
@@ -92,13 +92,13 @@ impl LoadedSessions {
             } else {
                 batched_model_path(model_path, primary_batch_size)
                     .filter(|path| path.exists())
-                    .map(|path| EmbeddingModel::build_batched_session(&path, mode))
+                    .map(|path| EmbeddingModel::build_session(&path, mode))
                     .transpose()?
             }
         );
         let (split_fbank_session, split_fbank_elapsed) = timed!(
             use_split_backend
-                .then(|| EmbeddingModel::build_fbank_session(&split_fbank_path, ExecutionMode::Cpu))
+                .then(|| EmbeddingModel::build_fbank_session(&split_fbank_path))
                 .transpose()?
         );
         let (split_fbank_batched_session, split_fbank_batched_elapsed) = timed!(
@@ -106,7 +106,7 @@ impl LoadedSessions {
                 .then_some(split_fbank_batched_path)
                 .filter(|path| path.exists())
                 .map(|path: std::path::PathBuf| {
-                    EmbeddingModel::build_fbank_session(path.as_path(), ExecutionMode::Cpu)
+                    EmbeddingModel::build_fbank_session(path.as_path())
                 })
                 .transpose()?
         );

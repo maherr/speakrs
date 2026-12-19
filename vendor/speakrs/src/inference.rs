@@ -4,9 +4,7 @@ pub(crate) mod segmentation;
 #[cfg(all(feature = "load-dynamic", not(target_arch = "wasm32")))]
 use std::ffi::CStr;
 use std::fmt;
-#[cfg(all(feature = "load-dynamic", not(target_arch = "wasm32")))]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(all(feature = "load-dynamic", not(target_arch = "wasm32")))]
 use std::sync::OnceLock;
 
@@ -214,6 +212,15 @@ impl From<ExecutionModeError> for ort::Error {
     fn from(error: ExecutionModeError) -> Self {
         ort::Error::new(error.to_string())
     }
+}
+
+fn model_session_builder(model_path: &Path, threads: usize) -> Result<SessionBuilder, ort::Error> {
+    let builder = ort::session::Session::builder()?
+        .with_independent_thread_pool()?
+        .with_intra_threads(threads)?
+        .with_inter_threads(1)?
+        .with_memory_pattern(true)?;
+    crate::profiling::enable_ort_profiling(builder, model_path)
 }
 
 /// Map an execution mode to ORT execution providers

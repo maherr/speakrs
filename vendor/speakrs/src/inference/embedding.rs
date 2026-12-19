@@ -199,14 +199,14 @@ impl EmbeddingModel {
         self.meta.primary_batch_size = configured_primary_batch_size(self.meta.mode);
         self.ort.session = Self::build_session(
             &self.meta.model_path,
-            Self::single_execution_mode(self.meta.mode),
+            self.meta.mode,
         )?;
         self.ort.primary_batched_session = if self.meta.primary_batch_size <= 1 {
             None
         } else {
             batched_model_path(&self.meta.model_path, self.meta.primary_batch_size)
                 .filter(|path| path.exists())
-                .map(|path| Self::build_batched_session(&path, self.meta.mode))
+                .map(|path| Self::build_session(&path, self.meta.mode))
                 .transpose()?
         };
         self.meta.primary_batch_size = if self.ort.primary_batched_session.is_some() {
@@ -224,12 +224,12 @@ impl EmbeddingModel {
             && Self::split_backend_available(&self.meta.model_path);
         let split_fbank_batched_path = split_fbank_batched_model_path(&self.meta.model_path);
         self.ort.split_fbank_session = use_split_backend
-            .then(|| Self::build_fbank_session(&split_fbank_path, ExecutionMode::Cpu))
+            .then(|| Self::build_fbank_session(&split_fbank_path))
             .transpose()?;
         self.ort.split_fbank_batched_session = use_split_backend
             .then_some(split_fbank_batched_path)
             .filter(|path| path.exists())
-            .map(|path| Self::build_fbank_session(&path, ExecutionMode::Cpu))
+            .map(|path| Self::build_fbank_session(&path))
             .transpose()?;
         self.ort.split_tail_session = use_split_backend
             .then(|| Self::build_session(&split_tail_path, self.meta.mode))
