@@ -2,10 +2,10 @@ use serde::Serialize;
 use speakrs::pipeline::{FRAME_DURATION_SECONDS, FRAME_STEP_SECONDS};
 use speakrs::{ExecutionMode, ModelManager, OwnedDiarizationPipeline};
 use std::env;
-use std::process;
-use std::time::Instant;
 #[cfg(unix)]
 use std::path::PathBuf;
+use std::process;
+use std::time::Instant;
 
 #[derive(Serialize)]
 struct Segment {
@@ -23,39 +23,11 @@ struct DiarizationResult {
     execution_mode: &'static str,
 }
 
-#[derive(Clone, Copy)]
-enum CliMode {
-    Cpu,
-    MiGraphX,
-    Cuda,
-    CudaFast,
-}
-
-impl CliMode {
-    fn execution_mode(self) -> ExecutionMode {
-        match self {
-            Self::Cpu => ExecutionMode::Cpu,
-            Self::MiGraphX => ExecutionMode::MiGraphX,
-            Self::Cuda => ExecutionMode::Cuda,
-            Self::CudaFast => ExecutionMode::CudaFast,
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Cpu => "cpu",
-            Self::MiGraphX => "migraphx",
-            Self::Cuda => "cuda",
-            Self::CudaFast => "cuda-fast",
-        }
-    }
-}
-
 #[cfg(unix)]
 fn preload_migraphx_tf_stub(
-    cli_mode: CliMode,
+    mode: ExecutionMode,
 ) -> Result<Option<libloading::os::unix::Library>, String> {
-    if !matches!(cli_mode, CliMode::MiGraphX) {
+    if !matches!(mode, ExecutionMode::MiGraphX) {
         return Ok(None);
     }
 
@@ -78,61 +50,57 @@ fn preload_migraphx_tf_stub(
         )
     }
     .map(Some)
-    .map_err(|err| format!("Error preloading MIGraphX TF stub from {}: {err}", path.display()))
+    .map_err(|err| {
+        format!(
+            "Error preloading MIGraphX TF stub from {}: {err}",
+            path.display()
+        )
+    })
 }
 
 #[cfg(not(unix))]
-fn preload_migraphx_tf_stub(_cli_mode: CliMode) -> Result<Option<()>, String> {
+fn preload_migraphx_tf_stub(_mode: ExecutionMode) -> Result<Option<()>, String> {
     Ok(None)
 }
 
-fn parse_args(args: &[String]) -> Result<(CliMode, &str), String> {
-    let mut mode = CliMode::Cpu;
-    let mut wav_path: Option<&str> = None;
-    let mut idx = 1;
+fn parse_mode(value: &str) -> Option<ExecutionMode> {
+    match value {
+        "cpu" => Some(ExecutionMode::Cpu),
+        "gpu" | "migraphx" => Some(ExecutionMode::MiGraphX),
+        "cuda" => Some(ExecutionMode::Cuda),
+        "cuda-fast" => Some(ExecutionMode::CudaFast),
+        _ => None,
+    }
+}
 
-    while idx < args.len() {
-        match args[idx].as_str() {
-            "--cpu" => mode = CliMode::Cpu,
-            "--gpu" | "--migraphx" => mode = CliMode::MiGraphX,
-            "--cuda" => mode = CliMode::Cuda,
-            "--cuda-fast" => mode = CliMode::CudaFast,
+fn parse_args(args: &[String]) -> Result<Option<(ExecutionMode, &str)>, String> {
+    let mut mode = ExecutionMode::Cpu;
+    let mut wav_path = None;
+    let mut args = args.iter().skip(1).map(String::as_str);
+
+    while let Some(arg) = args.next() {
+        match arg {
+            "--help" | "-h" => return Ok(None),
             "--mode" => {
-                idx += 1;
-                let Some(value) = args.get(idx) else {
-                    return Err("Missing value after --mode".to_string());
-                };
-                mode = match value.as_str() {
-                    "cpu" => CliMode::Cpu,
-                    "gpu" | "migraphx" => CliMode::MiGraphX,
-                    "cuda" => CliMode::Cuda,
-                    "cuda-fast" => CliMode::CudaFast,
-                    other => {
-                        return Err(format!(
-                            "Unsupported mode `{other}`. Use `cpu`, `migraphx`, `cuda`, or `cuda-fast`."
-                        ));
-                    }
-                };
+                let value = args.next().ok_or("Missing value after --mode")?;
+                mode = parse_mode(value).ok_or_else(|| {
+                    format!(
+                        "Unsupported mode `{value}`. Use `cpu`, `migraphx`, `cuda`, or `cuda-fast`."
+                    )
+                })?;
             }
-            "--help" | "-h" => {
-                return Err(String::new());
+            flag if flag.starts_with('-') => {
+                mode = flag
+                    .strip_prefix("--")
+                    .and_then(parse_mode)
+                    .ok_or_else(|| format!("Unknown flag `{flag}`"))?;
             }
-            value if value.starts_with('-') => {
-                return Err(format!("Unknown flag `{value}`"));
-            }
-            value => {
-                if wav_path.is_some() {
-                    return Err("Expected a single WAV file path".to_string());
-                }
-                wav_path = Some(value);
-            }
+            _ if wav_path.is_some() => return Err("Expected a single WAV file path".into()),
+            _ => wav_path = Some(arg),
         }
-        idx += 1;
     }
 
-    wav_path
-        .map(|path| (mode, path))
-        .ok_or_else(|| "Missing WAV file path".to_string())
+    Ok(Some((mode, wav_path.ok_or("Missing WAV file path")?)))
 }
 
 /// The library's file list for the CUDA modes leaves out one model its loader
@@ -151,8 +119,8 @@ fn cuda_model_cache_dir() -> std::path::PathBuf {
     base.join("speakrs-cli").join("cuda-models")
 }
 
-fn load_pipeline(cli_mode: CliMode, mode: ExecutionMode) -> Result<OwnedDiarizationPipeline, String> {
-    if !matches!(cli_mode, CliMode::Cuda | CliMode::CudaFast) {
+fn load_pipeline(mode: ExecutionMode) -> Result<OwnedDiarizationPipeline, String> {
+    if !matches!(mode, ExecutionMode::Cuda | ExecutionMode::CudaFast) {
         return OwnedDiarizationPipeline::from_pretrained(mode).map_err(|e| e.to_string());
     }
     let manager =
@@ -189,10 +157,7 @@ fn load_wav(path: &str) -> Result<Vec<f32>, Box<dyn std::error::Error>> {
             .into_samples::<i16>()
             .map(|s| s.unwrap() as f32 / 32768.0)
             .collect(),
-        hound::SampleFormat::Float => reader
-            .into_samples::<f32>()
-            .map(|s| s.unwrap())
-            .collect(),
+        hound::SampleFormat::Float => reader.into_samples::<f32>().map(|s| s.unwrap()).collect(),
     };
 
     Ok(samples)
@@ -201,9 +166,9 @@ fn load_wav(path: &str) -> Result<Vec<f32>, Box<dyn std::error::Error>> {
 fn main() {
     let args: Vec<String> = env::args().collect();
 
-    let (cli_mode, wav_path) = match parse_args(&args) {
-        Ok(parsed) => parsed,
-        Err(message) if message.is_empty() => {
+    let (mode, wav_path) = match parse_args(&args) {
+        Ok(Some(parsed)) => parsed,
+        Ok(None) => {
             print_usage();
             process::exit(0);
         }
@@ -225,10 +190,9 @@ fn main() {
 
     let duration_secs = samples.len() as f64 / 16000.0;
 
-    let mode = cli_mode.execution_mode();
-    eprintln!("Using {} mode", cli_mode.label());
+    eprintln!("Using {} mode", mode.as_str());
 
-    let _migraphx_tf_stub = match preload_migraphx_tf_stub(cli_mode) {
+    let _migraphx_tf_stub = match preload_migraphx_tf_stub(mode) {
         Ok(handle) => handle,
         Err(err) => {
             eprintln!("{err}");
@@ -237,7 +201,7 @@ fn main() {
     };
 
     // Initialize pipeline (downloads models on first run)
-    let mut pipeline = match load_pipeline(cli_mode, mode) {
+    let mut pipeline = match load_pipeline(mode) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("Error initializing pipeline: {}", e);
@@ -257,10 +221,9 @@ fn main() {
     let processing_secs = start.elapsed().as_secs_f64();
 
     // Extract segments
-    let raw_segments =
-        result
-            .discrete_diarization
-            .to_segments(FRAME_STEP_SECONDS, FRAME_DURATION_SECONDS);
+    let raw_segments = result
+        .discrete_diarization
+        .to_segments(FRAME_STEP_SECONDS, FRAME_DURATION_SECONDS);
 
     let mut segments: Vec<Segment> = Vec::new();
     let mut speakers = std::collections::HashSet::new();
@@ -288,8 +251,63 @@ fn main() {
         speakers: speakers.len(),
         duration_secs,
         processing_secs,
-        execution_mode: cli_mode.label(),
+        execution_mode: mode.as_str(),
     };
 
     println!("{}", serde_json::to_string(&output).unwrap());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(words: &[&str]) -> Vec<String> {
+        std::iter::once("speakrs-cli")
+            .chain(words.iter().copied())
+            .map(String::from)
+            .collect()
+    }
+
+    #[test]
+    fn last_mode_wins_on_either_side_of_the_path() {
+        assert_eq!(
+            parse_args(&args(&["a.wav"])),
+            Ok(Some((ExecutionMode::Cpu, "a.wav")))
+        );
+        let modes = [
+            ("cpu", ExecutionMode::Cpu),
+            ("gpu", ExecutionMode::MiGraphX),
+            ("migraphx", ExecutionMode::MiGraphX),
+            ("cuda", ExecutionMode::Cuda),
+            ("cuda-fast", ExecutionMode::CudaFast),
+        ];
+        for (first, _) in modes {
+            for (last, expected) in modes {
+                for words in [
+                    ["--mode", first, "a.wav", &format!("--{last}")],
+                    [&format!("--{first}"), "a.wav", "--mode", last],
+                ] {
+                    assert_eq!(parse_args(&args(&words)), Ok(Some((expected, "a.wav"))));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn usage_and_errors_stop_at_the_first_problem() {
+        assert_eq!(parse_args(&args(&["--help"])), Ok(None));
+        assert_eq!(parse_args(&args(&["-h", "a", "b"])), Ok(None));
+        for (words, message) in [
+            (&[][..], "Missing WAV file path"),
+            (&["a", "b"], "Expected a single WAV file path"),
+            (&["--mode"], "Missing value after --mode"),
+            (&["--coreml", "-h"], "Unknown flag `--coreml`"),
+            (
+                &["--mode", "--cpu"],
+                "Unsupported mode `--cpu`. Use `cpu`, `migraphx`, `cuda`, or `cuda-fast`.",
+            ),
+        ] {
+            assert_eq!(parse_args(&args(words)).unwrap_err(), message);
+        }
+    }
 }
