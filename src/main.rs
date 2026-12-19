@@ -100,23 +100,30 @@ fn print_usage() {
     eprintln!("  Outputs JSON with speaker segments to stdout.");
 }
 
+const SAMPLE_RATE: u32 = 16_000;
+
 fn load_wav(path: &str) -> Result<Vec<f32>, Box<dyn std::error::Error>> {
-    let reader = hound::WavReader::open(path)?;
+    decode_wav(hound::WavReader::open(path)?)
+}
+
+fn decode_wav(
+    reader: hound::WavReader<impl std::io::Read>,
+) -> Result<Vec<f32>, Box<dyn std::error::Error>> {
     let spec = reader.spec();
 
     if spec.channels != 1 {
         return Err(format!("Expected mono audio, got {} channels", spec.channels).into());
     }
-    if spec.sample_rate != 16000 {
+    if spec.sample_rate != SAMPLE_RATE {
         return Err(format!("Expected 16kHz sample rate, got {}", spec.sample_rate).into());
     }
 
-    let samples: Vec<f32> = match spec.sample_format {
+    let samples = match spec.sample_format {
         hound::SampleFormat::Int => reader
             .into_samples::<i16>()
-            .map(|s| s.unwrap() as f32 / 32768.0)
-            .collect(),
-        hound::SampleFormat::Float => reader.into_samples::<f32>().map(|s| s.unwrap()).collect(),
+            .map(|sample| sample.map(|s| f32::from(s) / 32768.0))
+            .collect::<Result<_, _>>()?,
+        hound::SampleFormat::Float => reader.into_samples::<f32>().collect::<Result<_, _>>()?,
     };
 
     Ok(samples)
@@ -147,7 +154,7 @@ fn main() {
         }
     };
 
-    let duration_secs = samples.len() as f64 / 16000.0;
+    let duration_secs = samples.len() as f64 / f64::from(SAMPLE_RATE);
 
     eprintln!("Using {} mode", mode.as_str());
 
@@ -268,5 +275,48 @@ mod tests {
         ] {
             assert_eq!(parse_args(&args(words)).unwrap_err(), message);
         }
+    }
+
+    #[test]
+    fn wav_samples_and_decode_errors() {
+        use hound::{SampleFormat, WavSpec, WavWriter};
+        use std::io::Cursor;
+
+        let mut spec = WavSpec {
+            channels: 1,
+            sample_rate: 16_000,
+            bits_per_sample: 16,
+            sample_format: SampleFormat::Int,
+        };
+        let read = |spec: WavSpec, truncate: bool| {
+            let mut bytes = Cursor::new(Vec::new());
+            let mut wav = WavWriter::new(&mut bytes, spec).unwrap();
+            match spec.sample_format {
+                SampleFormat::Int => wav.write_sample(-16384_i16).unwrap(),
+                SampleFormat::Float => wav.write_sample(-0.5_f32).unwrap(),
+            }
+            wav.finalize().unwrap();
+            let mut bytes = bytes.into_inner();
+            if truncate {
+                bytes.pop();
+            }
+            decode_wav(hound::WavReader::new(Cursor::new(bytes)).unwrap())
+        };
+        assert_eq!(read(spec, false).unwrap(), [-0.5]);
+        assert!(
+            read(
+                WavSpec {
+                    sample_rate: 8000,
+                    ..spec
+                },
+                false
+            )
+            .is_err()
+        );
+        assert!(read(spec, true).is_err());
+        spec.sample_format = SampleFormat::Float;
+        spec.bits_per_sample = 32;
+        assert_eq!(read(spec, false).unwrap(), [-0.5]);
+        assert!(read(spec, true).is_err());
     }
 }
