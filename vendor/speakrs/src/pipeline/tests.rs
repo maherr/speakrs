@@ -206,7 +206,8 @@ fn load_wav_samples(path: &Path) -> (Vec<f32>, u32) {
     let reader = hound::WavReader::open(path).unwrap();
     let spec = reader.spec();
     assert_eq!((spec.channels, spec.bits_per_sample), (1, 16));
-    let samples = reader.into_samples::<i16>()
+    let samples = reader
+        .into_samples::<i16>()
         .map(|s| f32::from(s.unwrap()) / 32768.0)
         .collect();
     (samples, spec.sample_rate)
@@ -305,12 +306,21 @@ fn filter_embeddings_matches_python_fixture() {
     let expected_speaker_idx: Array1<i64> = load_fixture_array1("pipeline_train_speaker_idx.npy");
 
     let embeddings = ChunkEmbeddings(embeddings);
-    let train_embeddings = embeddings.training_set(&DecodedSegmentations(segmentations)).0;
+    let train_embeddings = embeddings
+        .training_set(&DecodedSegmentations(segmentations))
+        .0;
     assert_eq!(train_embeddings.dim(), expected_train_embeddings.dim());
     assert_eq!(train_embeddings.nrows(), expected_chunk_idx.len());
     assert_eq!(train_embeddings.nrows(), expected_speaker_idx.len());
-    for (i, (&chunk, &speaker)) in expected_chunk_idx.iter().zip(&expected_speaker_idx).enumerate() {
-        assert_eq!(train_embeddings.row(i), embeddings.slice(s![chunk as usize, speaker as usize, ..]));
+    for (i, (&chunk, &speaker)) in expected_chunk_idx
+        .iter()
+        .zip(&expected_speaker_idx)
+        .enumerate()
+    {
+        assert_eq!(
+            train_embeddings.row(i),
+            embeddings.slice(s![chunk as usize, speaker as usize, ..])
+        );
     }
     for (lhs, rhs) in train_embeddings
         .iter()

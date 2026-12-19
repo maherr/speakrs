@@ -7,8 +7,8 @@ use crate::profiling;
 use super::tensor::{array2_slice, array3_slice};
 use super::{
     EmbeddingModel, FBANK_FEATURES, FBANK_FRAMES, MULTI_MASK_BATCH_SIZE, MaskedEmbeddingInput,
-    NUM_SPEAKERS, PRIMARY_BATCH_SIZE, SplitTailInput, array2_from_shape_vec,
-    array3_slice_mut, select_mask, take_batch_verify_quota,
+    NUM_SPEAKERS, PRIMARY_BATCH_SIZE, SplitTailInput, array2_from_shape_vec, array3_slice_mut,
+    select_mask, take_batch_verify_quota,
 };
 
 impl EmbeddingModel {
@@ -55,17 +55,19 @@ impl EmbeddingModel {
                     .slice_mut(s![n..self.ort.primary_batch_size, ..])
                     .fill(0.0);
             }
-            let waveform_tensor = TensorRef::from_array_view(
-                self.buffers
-                    .primary_batch_waveform_buffer
-                    .slice(s![0..self.ort.primary_batch_size, .., ..]),
-            )?;
+            let waveform_tensor =
+                TensorRef::from_array_view(self.buffers.primary_batch_waveform_buffer.slice(s![
+                    0..self.ort.primary_batch_size,
+                    ..,
+                    ..
+                ]))?;
             let weights_tensor = TensorRef::from_array_view(
                 self.buffers
                     .primary_batch_weights_buffer
                     .slice(s![0..self.ort.primary_batch_size, ..]),
             )?;
-            let ort_inputs = ort::inputs!["waveform" => waveform_tensor, "weights" => weights_tensor];
+            let ort_inputs =
+                ort::inputs!["waveform" => waveform_tensor, "weights" => weights_tensor];
             let mut values = profiling::embedding_call("masked_batch", n, None, || {
                 if let Some(opts) = &self.ort.primary_batch_run_options {
                     sess.run_with_options(ort_inputs, opts)
