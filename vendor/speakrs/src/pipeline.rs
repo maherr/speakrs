@@ -475,7 +475,14 @@ impl<'a> PipelineRunner<'a> {
         });
         let inference_elapsed = inference_start.elapsed();
 
-        segmentation_result??;
+        // If embedding stopped first, the producer only saw its receiver disappear.
+        match segmentation_result? {
+            Err(crate::inference::SegmentationError::Disconnected(_))
+                if embedding_result.is_err() => {}
+            result => {
+                result?;
+            }
+        }
 
         let concurrent_result = embedding_result?;
         if concurrent_result.is_empty() {

@@ -413,6 +413,11 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
         chunk_idx: usize,
         total_windows: usize,
     ) -> Result<ConcurrentEmbeddingResult, PipelineError> {
+        if chunk_idx != total_windows {
+            return Err(PipelineError::Invariant(format!(
+                "streaming window count mismatch: got {chunk_idx}, expected {total_windows}"
+            )));
+        }
         if chunk_idx == 0 {
             return Ok(ConcurrentEmbeddingResult {
                 segmentations: Array3::zeros((0, 0, 0)),
@@ -421,25 +426,14 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
             });
         }
 
-        debug_assert_eq!(
-            chunk_idx, total_windows,
-            "streaming window count mismatch: got {chunk_idx}, expected {total_windows}"
-        );
-
-        let seg = self.require_segmentations(seg_array, chunk_idx)?;
+        let seg = seg_array.ok_or_else(|| {
+            PipelineError::Invariant(format!(
+                "embedding path processed {chunk_idx} chunks without storing segmentations"
+            ))
+        })?;
         // all speakers inactive → no flush happened, emb_array stays None
         let emb = emb_array
             .unwrap_or_else(|| Array3::from_elem((chunk_idx, self.num_speakers, 256), f32::NAN));
-
-        // truncate if fewer windows arrived than predicted (shouldn't happen)
-        let (seg, emb) = if chunk_idx < seg.shape()[0] {
-            (
-                seg.slice(s![..chunk_idx, .., ..]).to_owned(),
-                emb.slice(s![..chunk_idx, .., ..]).to_owned(),
-            )
-        } else {
-            (seg, emb)
-        };
 
         Ok(ConcurrentEmbeddingResult {
             segmentations: seg,
@@ -459,21 +453,27 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
             ))
         })
     }
-
-    fn require_segmentations(
-        &self,
-        segmentations: Option<Array3<f32>>,
-        chunk_idx: usize,
-    ) -> Result<Array3<f32>, PipelineError> {
-        segmentations.ok_or_else(|| {
-            PipelineError::Invariant(format!(
-                "embedding path processed {chunk_idx} chunks without storing segmentations"
-            ))
-        })
-    }
 }
 
 #[test]
 fn one_complete_window_needs_only_one_embedding_slot() {
     assert_eq!(streaming_total_windows(160_000, 160_000, 16_000), 1);
+}
+
+#[test]
+fn incomplete_stream_never_becomes_a_partial_recording() {
+    let runner = ConcurrentEmbeddingRunner {
+        powerset: &PowersetMapping::new(3, 2),
+        audio: &[0.; 12],
+        step_samples: 2,
+        window_samples: 10,
+        num_speakers: 3,
+    };
+    for received in 0..runner.total_windows() {
+        let frames = Array3::zeros((runner.total_windows(), 2, 3));
+        assert!(matches!(
+            runner.finalize(Some(frames), None, received, runner.total_windows()),
+            Err(PipelineError::Invariant(_))
+        ));
+    }
 }
