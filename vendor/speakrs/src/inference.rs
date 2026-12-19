@@ -285,6 +285,7 @@ pub(crate) fn ensure_ort_ready() -> Result<(), ModelLoadError> {
 
 #[cfg(all(feature = "load-dynamic", not(target_arch = "wasm32")))]
 struct OrtRuntimeLoader {
+    explicit_path: Option<PathBuf>,
     library_name: &'static str,
 }
 
@@ -292,13 +293,24 @@ struct OrtRuntimeLoader {
 impl OrtRuntimeLoader {
     fn new() -> Self {
         Self {
+            explicit_path: std::env::var("ORT_DYLIB_PATH")
+                .ok()
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from),
             library_name: Self::default_library_name(),
         }
     }
 
     fn initialize(&self) -> Result<(), OrtRuntimeError> {
         let path = self.resolve_library_path()?;
-        self.validate_library(&path)?;
+        // Resolve once so validation and ORT cannot search different directories.
+        let path = std::path::absolute(&path).map_err(|err| DynamicRuntimeError::Load {
+            path,
+            message: err.to_string(),
+        })?;
+        // ORT takes its own handle in init_from. Unloading between opens can
+        // leave native thread-local destructors pointing into unmapped code.
+        let _library = self.open_validated_library(&path)?;
 
         ort::init_from(&path)
             .map(|builder| {
@@ -310,10 +322,7 @@ impl OrtRuntimeLoader {
     }
 
     fn resolve_library_path(&self) -> Result<PathBuf, DynamicRuntimeError> {
-        if let Ok(path) = std::env::var("ORT_DYLIB_PATH")
-            && !path.is_empty()
-        {
-            let path = PathBuf::from(path);
+        if let Some(path) = &self.explicit_path {
             return path.exists().then_some(path.clone()).ok_or_else(|| {
                 DynamicRuntimeError::Missing {
                     library_name: self.library_name,
@@ -356,8 +365,11 @@ impl OrtRuntimeLoader {
         dedup_paths(candidates)
     }
 
-    fn validate_library(&self, path: &Path) -> Result<(), DynamicRuntimeError> {
-        // safety: we only open the candidate runtime long enough to validate its exported API
+    fn open_validated_library(
+        &self,
+        path: &Path,
+    ) -> Result<libloading::Library, DynamicRuntimeError> {
+        // safety: we keep the handle alive while checking the runtime and initializing ORT
         let library = unsafe { libloading::Library::new(path) }.map_err(|error| {
             DynamicRuntimeError::Load {
                 path: path.to_path_buf(),
@@ -401,7 +413,7 @@ impl OrtRuntimeLoader {
             });
         }
 
-        Ok(())
+        Ok(library)
     }
 
     const fn default_library_name() -> &'static str {
@@ -477,28 +489,28 @@ mod tests {
 
     #[cfg(all(feature = "load-dynamic", not(target_arch = "wasm32")))]
     #[test]
-    fn dynamic_runtime_preflight_fails_instead_of_hanging() {
-        let original = std::env::var_os("ORT_DYLIB_PATH");
-        let missing = std::env::temp_dir().join("missing-ort-runtime/libonnxruntime.dylib");
-        // safety: this test mutates a process-global env var and restores it before returning
-        unsafe {
-            std::env::set_var("ORT_DYLIB_PATH", &missing);
-        }
+    #[ignore = "requires a compatible dynamic ONNX Runtime via ORT_DYLIB_PATH"]
+    fn runtime_initialized_on_a_worker_survives_thread_exit() {
+        std::thread::spawn(|| {
+            ensure_ort_ready().unwrap();
+            ort::session::Session::builder().unwrap();
+        })
+        .join()
+        .unwrap();
+    }
 
-        let error = ensure_ort_ready().unwrap_err();
+    #[cfg(all(feature = "load-dynamic", not(target_arch = "wasm32")))]
+    #[test]
+    fn dynamic_runtime_preflight_fails_instead_of_hanging() {
+        let loader = super::OrtRuntimeLoader {
+            explicit_path: Some(std::env::current_exe().unwrap().join("missing-ort")),
+            ..super::OrtRuntimeLoader::new()
+        };
         assert!(matches!(
-            error,
-            super::ModelLoadError::Runtime(OrtRuntimeError::Dynamic(
+            loader.initialize(),
+            Err(OrtRuntimeError::Dynamic(
                 DynamicRuntimeError::Missing { .. }
             ))
         ));
-
-        // safety: this test restores the original process-global env var before returning
-        unsafe {
-            match original {
-                Some(value) => std::env::set_var("ORT_DYLIB_PATH", value),
-                None => std::env::remove_var("ORT_DYLIB_PATH"),
-            }
-        }
     }
 }
