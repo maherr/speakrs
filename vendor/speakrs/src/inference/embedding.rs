@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(feature = "coreml")]
 use crate::inference::coreml::{CachedInputShape, CoreMlModel, SharedCoreMlModel};
 use crate::inference::{ExecutionMode, ModelLoadError};
+use crate::models::batched_model_path;
 use ndarray::{Array2, Array3, s};
 #[cfg(feature = "coreml")]
 use objc2_core_ml::MLComputeUnits;
@@ -33,7 +34,7 @@ pub(crate) use chunk::{ChunkEmbeddingSession, ChunkResourceBundle, ChunkSessionI
 #[cfg(feature = "coreml")]
 use paths::fp32_coreml_path;
 use paths::{
-    batched_model_path, multi_mask_model_path, read_min_num_samples, select_mask,
+    multi_mask_model_path, read_min_num_samples, select_mask,
     split_fbank_batched_model_path, split_fbank_model_path, split_tail_model_path,
 };
 use tensor::{

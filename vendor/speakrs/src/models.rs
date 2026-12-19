@@ -6,6 +6,12 @@ use crate::inference::ExecutionMode;
 const SEGMENTATION_ONNX: &str = "segmentation-3.0.onnx";
 const EMBEDDING_ONNX: &str = "wespeaker-voxceleb-resnet34.onnx";
 
+pub(crate) fn batched_model_path(model_path: &Path, batch_size: usize) -> Option<PathBuf> {
+    let file_name = model_path.file_name()?.to_str()?;
+    let stem = file_name.strip_suffix(".onnx")?;
+    Some(model_path.with_file_name(format!("{stem}-b{batch_size}.onnx")))
+}
+
 /// Resolved model paths for the speakrs pipeline
 ///
 /// Captures the three root paths needed by [`SegmentationModel`], [`EmbeddingModel`],
@@ -213,4 +219,13 @@ mod tests {
             assert_eq!(files.len(), expected, "{mode}");
         }
     }
+}
+
+#[test]
+fn batch_names_preserve_directory_and_model_version() {
+    assert_eq!(
+        batched_model_path(Path::new("audio/segmentation-3.0.onnx"), 32),
+        Some(PathBuf::from("audio/segmentation-3.0-b32.onnx"))
+    );
+    assert_eq!(batched_model_path(Path::new("model.bin"), 64), None);
 }

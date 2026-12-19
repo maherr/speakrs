@@ -1,9 +1,8 @@
 use std::path::{Path, PathBuf};
 
+use crate::models::batched_model_path;
 use ndarray::Array2;
-use ort::ep;
 use ort::session::Session;
-use ort::session::builder::SessionBuilder;
 
 #[cfg(feature = "coreml")]
 use crate::inference::coreml::{CachedInputShape, SharedCoreMlModel};
@@ -108,17 +107,9 @@ impl SegmentationModel {
             }};
         }
 
-        let (session, session_elapsed) = timed!(Self::build_session(model_path, mode)?);
-        let (primary_batched_session, primary_batched_elapsed) = timed!(
-            if matches!(mode, ExecutionMode::MiGraphX) {
-                None
-            } else {
-                batched_model_path(model_path, PRIMARY_BATCH_SIZE)
-                    .filter(|path| path.exists())
-                    .map(|path| Self::build_session(&path, mode))
-                    .transpose()?
-            }
-        );
+        let (session, session_elapsed) = timed!(Self::build_session(model_path)?);
+        let (primary_batched_session, primary_batched_elapsed) =
+            timed!(Self::build_batch_session(model_path, mode)?);
         #[cfg(feature = "coreml")]
         let (native_session, native_session_elapsed) =
             timed!(Self::load_native_coreml(model_path, mode));
@@ -188,7 +179,7 @@ impl SegmentationModel {
         })
     }
 
-    fn build_session(model_path: &Path, _mode: ExecutionMode) -> Result<Session, ort::Error> {
+    fn build_session(model_path: &Path) -> Result<Session, ort::Error> {
         let builder = Session::builder()?
             .with_independent_thread_pool()?
             .with_intra_threads(Self::available_threads().min(6))?
@@ -203,30 +194,17 @@ impl SegmentationModel {
         builder.commit_from_file(model_path)
     }
 
-    fn with_migraphx_mode(
-        builder: SessionBuilder,
+    fn build_batch_session(
         model_path: &Path,
-    ) -> Result<SessionBuilder, ort::Error> {
-        let cache_path = model_path.with_file_name(format!(
-            "{}.migraphx.mxr",
-            model_path.file_name().and_then(|name| name.to_str()).unwrap_or("model.onnx")
-        ));
-        let cache_path_str = cache_path.to_string_lossy().into_owned();
-        let cache_exists = cache_path.is_file()
-            && cache_path
-                .metadata()
-                .map(|meta| meta.len() > 0)
-                .unwrap_or(false);
-        let mut provider = ep::MIGraphX::default()
-            .with_device_id(0)
-            .with_arena_extend_strategy(ep::ArenaExtendStrategy::SameAsRequested);
-        provider = if cache_exists {
-            provider.with_load_model(&cache_path_str)
-        } else {
-            provider.with_save_model(&cache_path_str)
-        };
-
-        Ok(builder.with_execution_providers([provider.build().error_on_failure()])?)
+        mode: ExecutionMode,
+    ) -> Result<Option<Session>, ort::Error> {
+        if mode == ExecutionMode::MiGraphX {
+            return Ok(None);
+        }
+        batched_model_path(model_path, PRIMARY_BATCH_SIZE)
+            .filter(|path| path.exists())
+            .map(|path| Self::build_session(&path))
+            .transpose()
     }
 
     fn available_threads() -> usize {
@@ -262,15 +240,8 @@ impl SegmentationModel {
 
     /// Reload all ORT and native CoreML sessions from disk
     pub fn reset_session(&mut self) -> Result<(), ort::Error> {
-        self.session = Self::build_session(&self.model_path, self.mode)?;
-        self.primary_batched_session = if matches!(self.mode, ExecutionMode::MiGraphX) {
-            None
-        } else {
-            batched_model_path(&self.model_path, PRIMARY_BATCH_SIZE)
-                .filter(|path| path.exists())
-                .map(|path| Self::build_session(&path, self.mode))
-                .transpose()?
-        };
+        self.session = Self::build_session(&self.model_path)?;
+        self.primary_batched_session = Self::build_batch_session(&self.model_path, self.mode)?;
         #[cfg(feature = "coreml")]
         {
             self.native_session = Self::load_native_coreml(&self.model_path, self.mode);
@@ -290,11 +261,4 @@ impl Drop for SegmentationModel {
             profiling::finish_ort_profile(session, "segmentation-batched");
         }
     }
-}
-
-fn batched_model_path(model_path: &Path, batch_size: usize) -> Option<PathBuf> {
-    let path = model_path;
-    let file_name = path.file_name()?.to_str()?;
-    let stem = file_name.strip_suffix(".onnx")?;
-    Some(path.with_file_name(format!("{stem}-b{batch_size}.onnx")))
 }

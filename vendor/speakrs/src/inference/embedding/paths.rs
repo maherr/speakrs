@@ -4,18 +4,6 @@ use std::path::{Path, PathBuf};
 #[cfg(feature = "coreml")]
 use crate::inference::coreml::coreml_model_path;
 
-pub(super) fn batched_model_path(model_path: &Path, batch_size: usize) -> Option<PathBuf> {
-    let file_name = model_path.file_name()?.to_str()?;
-    let stem = file_name.strip_suffix(".onnx")?;
-    Some(model_path.with_file_name(format!("{stem}-b{batch_size}.onnx")))
-}
-
-pub(super) fn dynamic_batched_model_path(model_path: &Path) -> Option<PathBuf> {
-    let file_name = model_path.file_name()?.to_str()?;
-    let stem = file_name.strip_suffix(".onnx")?;
-    Some(model_path.with_file_name(format!("{stem}-batched.onnx")))
-}
-
 pub(super) fn split_fbank_model_path(model_path: &Path) -> PathBuf {
     model_path.with_file_name("wespeaker-fbank.onnx")
 }
