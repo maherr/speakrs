@@ -28,14 +28,15 @@ impl SegmentationModel {
         let mut seg_single = 0u32;
 
         let has_batched = self.primary_batched_session.is_some();
-        let zeros = vec![0.0f32; self.window_samples];
 
         let mut next_idx = 0;
         while next_idx < total_windows {
             let remaining = total_windows - next_idx;
 
-            if remaining >= PRIMARY_BATCH_SIZE && has_batched {
-                let batch: Vec<&[f32]> = (next_idx..next_idx + PRIMARY_BATCH_SIZE)
+            if has_batched && remaining > 1 {
+                // Both batch backends zero-fill the input buffer before copying windows.
+                let count = remaining.min(PRIMARY_BATCH_SIZE);
+                let batch: Vec<_> = (next_idx..next_idx + count)
                     .map(|idx| windows.window(idx, "streaming segmentation batch"))
                     .collect::<Result<_, _>>()?;
 
@@ -43,27 +44,10 @@ impl SegmentationModel {
                 let results = self.run_batch(&batch)?;
                 seg_infer_time += t.elapsed();
                 seg_batched += 1;
-                for r in results {
-                    tx.send(r)?;
+                for result in results.into_iter().take(count) {
+                    tx.send(result)?;
                 }
-                next_idx += PRIMARY_BATCH_SIZE;
-                continue;
-            }
-
-            if remaining > 1 && has_batched {
-                let mut batch: Vec<&[f32]> = (next_idx..total_windows)
-                    .map(|idx| windows.window(idx, "streaming segmentation tail batch"))
-                    .collect::<Result<_, _>>()?;
-                batch.resize(PRIMARY_BATCH_SIZE, &zeros[..]);
-
-                let t = std::time::Instant::now();
-                let results = self.run_batch(&batch)?;
-                seg_infer_time += t.elapsed();
-                seg_batched += 1;
-                for r in results.into_iter().take(remaining) {
-                    tx.send(r)?;
-                }
-                next_idx = total_windows;
+                next_idx += count;
                 continue;
             }
 
