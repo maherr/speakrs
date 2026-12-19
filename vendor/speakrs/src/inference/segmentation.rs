@@ -101,14 +101,6 @@ impl SegmentationModel {
             return Err(ort::Error::new("segmentation step must span at least one sample").into());
         }
 
-        macro_rules! timed {
-            ($expr:expr) => {{
-                let start = std::time::Instant::now();
-                let value = $expr;
-                (value, start.elapsed())
-            }};
-        }
-
         let (session, session_elapsed) = timed!(Self::build_session(model_path)?);
         let (primary_batched_session, primary_batched_elapsed) =
             timed!(Self::build_batch_session(model_path, mode)?);

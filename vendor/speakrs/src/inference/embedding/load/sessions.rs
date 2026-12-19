@@ -26,14 +26,6 @@ impl OrtEmbeddingState {
                 .transpose()
         };
 
-        macro_rules! timed {
-            ($expr:expr) => {{
-                let start = std::time::Instant::now();
-                let value = $expr;
-                (value, start.elapsed())
-            }};
-        }
-
         let (session, session_elapsed) = timed!(EmbeddingModel::build_session(model_path, mode)?);
         let (primary_batched_session, primary_batched_elapsed) = timed!(
             batched_model_path(model_path, batch_size)

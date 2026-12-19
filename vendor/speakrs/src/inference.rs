@@ -1,3 +1,11 @@
+macro_rules! timed {
+    ($expr:expr) => {{
+        let start = std::time::Instant::now();
+        let value = $expr;
+        (value, start.elapsed())
+    }};
+}
+
 pub(crate) mod embedding;
 pub(crate) mod segmentation;
 
