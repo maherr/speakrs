@@ -13,13 +13,13 @@
 //!
 //! ```toml
 //! # Apple Silicon (CoreML)
-//! speakrs = { version = "0.2", features = ["coreml"] }
+//! speakrs = { version = "0.3.1", features = ["coreml"] }
 //!
 //! # NVIDIA GPU
-//! speakrs = { version = "0.2", features = ["cuda"] }
+//! speakrs = { version = "0.3.1", features = ["cuda"] }
 //!
 //! # CPU only (default)
-//! speakrs = "0.2"
+//! speakrs = "0.3.1"
 //! ```
 //!
 //! ## Quick start
@@ -188,7 +188,8 @@
 //! # CPU & CUDA (Linux, Windows, macOS)
 //!
 //! Works on any platform with ONNX Runtime. No special Cargo features needed for CPU.
-//! Enable the `cuda` feature for NVIDIA GPU acceleration.
+//! Enable the `cuda` feature for NVIDIA GPU acceleration. This fork also supports
+//! AMD embeddings with `ExecutionMode::MiGraphX` and the `migraphx` feature.
 //!
 //! ## Execution modes
 //!
@@ -273,10 +274,11 @@
 //!
 //! # Features
 //!
-//! - **`online`** (default) — automatic model download from HuggingFace via [`ModelManager`]
-//! - **`coreml`** — native CoreML backend for Apple Silicon GPU/ANE acceleration
-//! - **`cuda`** — NVIDIA CUDA backend via ONNX Runtime
-//! - **`load-dynamic`** — load the CUDA runtime library at startup instead of static linking
+//! - **`online`** (default) enables automatic Hugging Face downloads via `ModelManager`.
+//! - **`coreml`** enables native GPU and Neural Engine inference on Apple Silicon.
+//! - **`cuda`** enables NVIDIA CUDA via ONNX Runtime.
+//! - **`migraphx`** enables AMD MIGraphX via ONNX Runtime in this fork.
+//! - **`load-dynamic`** loads the ONNX Runtime shared library at startup.
 //!
 //! # Build requirements
 //!

@@ -1,5 +1,7 @@
 # Examples
 
+**Last updated:** 2026-12-19
+
 These examples are meant to mirror the most common pyannote-style usage patterns:
 
 - run diarization on one WAV file
@@ -12,11 +14,7 @@ All examples expect:
 - a models directory containing `segmentation-3.0.onnx`, `wespeaker-voxceleb-resnet34.onnx`, and the PLDA `.npy` files
 - a mono 16kHz 16-bit PCM WAV input
 
-Populate `fixtures/models` with:
-
-```bash
-just export-models
-```
+Run the commands below from `vendor/speakrs`. Replace `fixtures/models` with a local model snapshot and `fixtures/test.wav` with your recording. Include the embedding model's external data file. For a shared ONNX Runtime installation, set `ORT_DYLIB_PATH` and add `--features load-dynamic` before `--example`.
 
 ## Run diarization and print RTTM
 

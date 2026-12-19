@@ -1,10 +1,14 @@
 # speakrs
 
+**Last updated:** 2026-12-19
+
+This is the vendored library. The benchmarks below are upstream results. See the [fork guide](../../README.md) for the CLI and its execution modes.
+
 Speaker diarization in Rust. Runs **312-912x realtime** on Apple Silicon (**20-50x faster than pyannote**) and **50-121x on CUDA** (**2-7x faster than pyannote**), matching pyannote accuracy.
 
 `speakrs` implements the full pyannote `community-1` pipeline in Rust: segmentation, powerset decode, aggregation, binarization, embedding, PLDA, and VBx clustering, plus temporal smoothing during reconstruction. There is no Python dependency. Inference runs on ONNX Runtime or native CoreML, and all post-processing stays in Rust.
 
-On VoxConverse dev (216 files), speakrs CoreML achieves **7.1% DER at 529x realtime** vs pyannote's 7.2% at 24x. On the test set (232 files) speakrs matches pyannote at 11.1% DER while running 27x faster. On CUDA, speakrs matches or beats pyannote DER on all datasets at 2-7x the speed. See [benchmarks/](benchmarks/) for full results across 8 datasets.
+On VoxConverse dev (216 files), speakrs CoreML achieves **7.1% DER at 529x realtime** vs pyannote's 7.2% at 24x. On the test set (232 files) speakrs matches pyannote at 11.1% DER while running 27x faster. On CUDA, speakrs matches or beats pyannote DER on all datasets at 2-7x the speed. See [benchmarks/](https://github.com/avencera/speakrs/tree/master/benchmarks) for full results across 8 datasets.
 
 ## Overview
 
@@ -21,13 +25,13 @@ CoreML, and all post-processing stays in Rust.
 
 ```toml
 # Apple Silicon (CoreML)
-speakrs = { version = "0.2", features = ["coreml"] }
+speakrs = { version = "0.3.1", features = ["coreml"] }
 
 # NVIDIA GPU
-speakrs = { version = "0.2", features = ["cuda"] }
+speakrs = { version = "0.3.1", features = ["cuda"] }
 
 # CPU only (default)
-speakrs = "0.2"
+speakrs = "0.3.1"
 ```
 
 #### Quick start
@@ -187,7 +191,8 @@ full results across all datasets.
 ### CPU & CUDA (Linux, Windows, macOS)
 
 Works on any platform with ONNX Runtime. No special Cargo features needed for CPU.
-Enable the `cuda` feature for NVIDIA GPU acceleration.
+Enable the `cuda` feature for NVIDIA GPU acceleration. This fork also supports
+AMD embeddings with `ExecutionMode::MiGraphX` and the `migraphx` feature.
 
 #### Execution modes
 
@@ -272,10 +277,11 @@ documented in their setup instructions.
 
 ### Features
 
-- **`online`** (default) — automatic model download from HuggingFace via [`ModelManager`]
-- **`coreml`** — native CoreML backend for Apple Silicon GPU/ANE acceleration
-- **`cuda`** — NVIDIA CUDA backend via ONNX Runtime
-- **`load-dynamic`** — load the CUDA runtime library at startup instead of static linking
+- **`online`** (default) enables automatic Hugging Face downloads via `ModelManager`.
+- **`coreml`** enables native GPU and Neural Engine inference on Apple Silicon.
+- **`cuda`** enables NVIDIA CUDA via ONNX Runtime.
+- **`migraphx`** enables AMD MIGraphX via ONNX Runtime in this fork.
+- **`load-dynamic`** loads the ONNX Runtime shared library at startup.
 
 ### Build requirements
 
@@ -285,9 +291,9 @@ is pre-release.
 
 <!-- cargo-rdme end -->
 
-## [Contributing](CONTRIBUTING.md)
+## Development
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, model downloads, fixture generation, and the standard check commands used in this repo.
+The [example instructions](examples/README.md) cover local model paths. The upstream fixture generator is absent from this package.
 
 ## References
 
