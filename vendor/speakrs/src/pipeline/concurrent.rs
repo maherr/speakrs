@@ -7,8 +7,8 @@ use crate::powerset::PowersetMapping;
 
 use super::config::MIN_SPEAKER_ACTIVITY;
 use super::types::{
-    Array3Writer, EmbeddingStorage, PendingEmbedding, PendingSplitEmbedding, PipelineError,
-    chunk_audio_raw, flush_masked, flush_split,
+    PendingEmbedding, PendingSplitEmbedding, PipelineError, chunk_audio_raw, flush_masked,
+    flush_split, store_row,
 };
 use super::{clean_masks, select_speaker_weights, write_speaker_mask_to_slice};
 
@@ -100,7 +100,7 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
                     let emb = emb_array.get_or_insert_with(|| {
                         Array3::from_elem((total_windows, self.num_speakers, 256), f32::NAN)
                     });
-                    flush_split(embedding_model, &pending, &fbanks, &mut Array3Writer(emb))?;
+                    flush_split(embedding_model, &pending, &fbanks, emb)?;
                     pending.clear();
 
                     // keep the current chunk fbank alive if later speakers in this chunk still need it
@@ -121,7 +121,7 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
             let emb = emb_array.get_or_insert_with(|| {
                 Array3::from_elem((total_windows, self.num_speakers, 256), f32::NAN)
             });
-            flush_split(embedding_model, &pending, &fbanks, &mut Array3Writer(emb))?;
+            flush_split(embedding_model, &pending, &fbanks, emb)?;
         }
 
         self.finalize(seg_array, emb_array, chunk_idx, total_windows)
@@ -214,7 +214,7 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
                     chunk_indices: &chunk_indices,
                 };
                 let (fbank_us, gpu_us) =
-                    self.flush_multi_mask_flat(embedding_model, &batch, &mut Array3Writer(emb))?;
+                    self.flush_multi_mask_flat(embedding_model, &batch, emb)?;
                 total_fbank_us += fbank_us;
                 total_gpu_predict_us += gpu_us;
                 flush_count += 1;
@@ -238,8 +238,7 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
                 active_flags: &active_flags,
                 chunk_indices: &chunk_indices,
             };
-            let (fbank_us, gpu_us) =
-                self.flush_multi_mask_flat(embedding_model, &batch, &mut Array3Writer(emb))?;
+            let (fbank_us, gpu_us) = self.flush_multi_mask_flat(embedding_model, &batch, emb)?;
             total_fbank_us += fbank_us;
             total_gpu_predict_us += gpu_us;
             flush_count += 1;
@@ -258,11 +257,11 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
         self.finalize(seg_array, emb_array, chunk_idx, total_windows)
     }
 
-    fn flush_multi_mask_flat<S: EmbeddingStorage>(
+    fn flush_multi_mask_flat(
         &self,
         embedding_model: &mut EmbeddingModel,
         batch: &MultiMaskBatch<'_>,
-        storage: &mut S,
+        storage: &mut Array3<f32>,
     ) -> Result<(u64, u64), PipelineError> {
         let fbank_start = std::time::Instant::now();
         let fbanks = embedding_model.compute_chunk_fbanks_batch(batch.audio_slices)?;
@@ -285,7 +284,7 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
                 if !batch.active_flags[mask_idx] {
                     continue;
                 }
-                self.store_embedding_row(
+                store_row(
                     storage,
                     chunk_idx,
                     speaker_idx,
@@ -366,7 +365,7 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
                     let emb = emb_array.get_or_insert_with(|| {
                         Array3::from_elem((total_windows, self.num_speakers, 256), f32::NAN)
                     });
-                    flush_masked(embedding_model, &pending, &mut Array3Writer(emb))?;
+                    flush_masked(embedding_model, &pending, emb)?;
                     embed_time += flush_start.elapsed();
                     emb_calls += 1;
                     emb_batched += 1;
@@ -383,11 +382,7 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
             let emb = emb_array.get_or_insert_with(|| {
                 Array3::from_elem((total_windows, self.num_speakers, 256), f32::NAN)
             });
-            flush_masked(
-                embedding_model,
-                &pending[..batch_len],
-                &mut Array3Writer(emb),
-            )?;
+            flush_masked(embedding_model, &pending[..batch_len], emb)?;
             embed_time += flush_start.elapsed();
             emb_calls += 1;
             emb_single += 1;
@@ -477,22 +472,6 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
                 "embedding path processed {chunk_idx} chunks without storing segmentations"
             ))
         })
-    }
-
-    fn store_embedding_row<S: EmbeddingStorage>(
-        &self,
-        storage: &mut S,
-        chunk_idx: usize,
-        speaker_idx: usize,
-        row: ndarray::ArrayView1<'_, f32>,
-    ) {
-        if let Some(values) = row.as_slice() {
-            storage.store(chunk_idx, speaker_idx, values);
-            return;
-        }
-
-        let values = row.to_vec();
-        storage.store(chunk_idx, speaker_idx, &values);
     }
 }
 

@@ -515,7 +515,6 @@ fn fast_apple_split_primary_batch_matches_single_tail_path() {
             |(fbank, weights)| crate::inference::embedding::SplitTailInput {
                 fbank,
                 weights: weights.as_slice(),
-                profile_tag: None,
             },
         )
         .collect();

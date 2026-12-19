@@ -87,7 +87,6 @@ impl DecodedSegmentations {
         layout: &ChunkLayout,
         embeddings: &mut Array3<f32>,
     ) -> Result<(), PipelineError> {
-        let mut storage = Array3Writer(embeddings);
         let mut pending = Vec::with_capacity(emb_model.primary_batch_size());
 
         for chunk_idx in 0..self.0.shape()[0] {
@@ -110,7 +109,7 @@ impl DecodedSegmentations {
                     clean_mask: clean_masks.column(speaker_idx).to_vec(),
                 });
                 if pending.len() == emb_model.primary_batch_size() {
-                    flush_masked(emb_model, &pending, &mut storage)?;
+                    flush_masked(emb_model, &pending, embeddings)?;
                     pending.clear();
                 }
             }
@@ -118,7 +117,7 @@ impl DecodedSegmentations {
 
         while !pending.is_empty() {
             let batch_len = emb_model.best_batch_len(pending.len());
-            flush_masked(emb_model, &pending[..batch_len], &mut storage)?;
+            flush_masked(emb_model, &pending[..batch_len], embeddings)?;
             pending.drain(..batch_len);
         }
 
@@ -136,7 +135,6 @@ impl DecodedSegmentations {
         let num_speakers = self.0.shape()[2];
         let min_num_samples = emb_model.min_num_samples();
 
-        let mut storage = Array3Writer(embeddings);
         let mut pending: Vec<PendingSplitEmbedding> = Vec::with_capacity(batch_size);
         let mut fbanks: Vec<Array2<f32>> = Vec::new();
         let mut tail_batches = 0usize;
@@ -169,7 +167,7 @@ impl DecodedSegmentations {
                     weights,
                 });
                 if pending.len() == batch_size {
-                    flush_split(emb_model, &pending, &fbanks, &mut storage)?;
+                    flush_split(emb_model, &pending, &fbanks, embeddings)?;
                     tail_batches += 1;
                     pending.clear();
 
@@ -186,7 +184,7 @@ impl DecodedSegmentations {
         }
 
         if !pending.is_empty() {
-            flush_split(emb_model, &pending, &fbanks, &mut storage)?;
+            flush_split(emb_model, &pending, &fbanks, embeddings)?;
             tail_batches += 1;
         }
 
@@ -212,7 +210,6 @@ impl DecodedSegmentations {
         let num_chunks = self.0.shape()[0];
         let min_num_samples = emb_model.min_num_samples();
 
-        let mut storage = Array3Writer(embeddings);
         let mut fbank_buffer: Vec<Array2<f32>> = Vec::with_capacity(batch_size);
         let mut masks_buffer: Vec<Vec<f32>> = Vec::with_capacity(batch_size * num_speakers);
         let mut chunk_indices: Vec<usize> = Vec::with_capacity(batch_size);
@@ -248,7 +245,7 @@ impl DecodedSegmentations {
                     &masks_buffer,
                     &chunk_indices,
                     num_speakers,
-                    &mut storage,
+                    embeddings,
                 )?;
                 batches += 1;
                 fbank_buffer.clear();
@@ -264,7 +261,7 @@ impl DecodedSegmentations {
                 &masks_buffer,
                 &chunk_indices,
                 num_speakers,
-                &mut storage,
+                embeddings,
             )?;
             batches += 1;
         }
@@ -279,40 +276,21 @@ impl DecodedSegmentations {
     }
 }
 
-pub(in crate::pipeline) trait EmbeddingStorage {
-    fn store(&mut self, chunk_idx: usize, speaker_idx: usize, embedding: &[f32]);
-}
-
-fn store_row<S: EmbeddingStorage>(
-    storage: &mut S,
+pub(in crate::pipeline) fn store_row(
+    storage: &mut Array3<f32>,
     chunk_idx: usize,
     speaker_idx: usize,
     row: ndarray::ArrayView1<'_, f32>,
 ) {
-    if let Some(values) = row.as_slice() {
-        storage.store(chunk_idx, speaker_idx, values);
-        return;
-    }
-
-    let values = row.to_vec();
-    storage.store(chunk_idx, speaker_idx, &values);
+    storage
+        .slice_mut(s![chunk_idx, speaker_idx, ..])
+        .assign(&row);
 }
 
-/// Writes embeddings into a pre-allocated Array3 by (chunk, speaker) index
-pub(in crate::pipeline) struct Array3Writer<'a>(pub &'a mut Array3<f32>);
-
-impl EmbeddingStorage for Array3Writer<'_> {
-    fn store(&mut self, chunk_idx: usize, speaker_idx: usize, embedding: &[f32]) {
-        self.0
-            .slice_mut(s![chunk_idx, speaker_idx, ..])
-            .assign(&ndarray::ArrayView1::from(embedding));
-    }
-}
-
-pub(in crate::pipeline) fn flush_masked<S: EmbeddingStorage>(
+pub(in crate::pipeline) fn flush_masked(
     emb_model: &mut EmbeddingModel,
     pending: &[PendingEmbedding<'_>],
-    storage: &mut S,
+    storage: &mut Array3<f32>,
 ) -> Result<(), PipelineError> {
     let batch_inputs: Vec<_> = pending
         .iter()
@@ -340,21 +318,17 @@ pub(in crate::pipeline) fn flush_masked<S: EmbeddingStorage>(
     Ok(())
 }
 
-pub(in crate::pipeline) fn flush_split<S: EmbeddingStorage>(
+pub(in crate::pipeline) fn flush_split(
     emb_model: &mut EmbeddingModel,
     pending: &[PendingSplitEmbedding],
     fbanks: &[Array2<f32>],
-    storage: &mut S,
+    storage: &mut Array3<f32>,
 ) -> Result<(), PipelineError> {
     let batch_inputs: Vec<_> = pending
         .iter()
         .map(|item| SplitTailInput {
             fbank: &fbanks[item.fbank_idx],
             weights: &item.weights,
-            profile_tag: Some(EmbeddingProfileTag {
-                chunk_idx: item.chunk_idx,
-                speaker_idx: item.speaker_idx,
-            }),
         })
         .collect();
     let batch_embeddings = emb_model.embed_tail_batch_inputs(&batch_inputs)?;
@@ -371,13 +345,13 @@ pub(in crate::pipeline) fn flush_split<S: EmbeddingStorage>(
     Ok(())
 }
 
-pub(in crate::pipeline) fn flush_multi_mask<S: EmbeddingStorage>(
+pub(in crate::pipeline) fn flush_multi_mask(
     emb_model: &mut EmbeddingModel,
     fbanks: &[Array2<f32>],
     masks: &[Vec<f32>],
     chunk_indices: &[usize],
     num_speakers: usize,
-    storage: &mut S,
+    storage: &mut Array3<f32>,
 ) -> Result<(), PipelineError> {
     let fbank_refs: Vec<_> = fbanks.iter().collect();
     let mask_refs: Vec<_> = masks.iter().map(|m| m.as_slice()).collect();
@@ -400,4 +374,16 @@ pub(in crate::pipeline) fn flush_multi_mask<S: EmbeddingStorage>(
     }
 
     Ok(())
+}
+
+#[test]
+fn writes_only_the_selected_chunk_and_speaker_for_any_row_stride() {
+    let input = ndarray::array![[1., 2., 3.], [4., 5., 6.], [7., 8., 9.]];
+    let mut output = Array3::zeros((2, 2, 3));
+    store_row(&mut output, 0, 1, input.row(1));
+    store_row(&mut output, 1, 0, input.column(1));
+    assert_eq!(
+        output,
+        ndarray::array![[[0., 0., 0.], [4., 5., 6.]], [[2., 5., 8.], [0., 0., 0.]]]
+    );
 }

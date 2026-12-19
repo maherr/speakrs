@@ -68,7 +68,6 @@ pub struct MaskedEmbeddingInput<'a> {
 pub(crate) struct SplitTailInput<'a> {
     pub fbank: &'a Array2<f32>,
     pub weights: &'a [f32],
-    pub profile_tag: Option<EmbeddingProfileTag>,
 }
 
 struct EmbeddingMeta {
