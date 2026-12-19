@@ -3,8 +3,9 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use ort::session::Session;
+use crate::inference::embedding::EmbeddingProfileTag;
 use ort::session::builder::SessionBuilder;
+use ort::session::{Session, SessionOutputs};
 use serde_json::json;
 
 static ENABLED: OnceLock<bool> = OnceLock::new();
@@ -27,10 +28,6 @@ pub(crate) fn ort_profile_dir() -> Option<&'static PathBuf> {
     ORT_PROFILE_DIR
         .get_or_init(|| std::env::var_os("SPEAKRS_ORT_PROFILE_DIR").map(PathBuf::from))
         .as_ref()
-}
-
-pub(crate) fn next_call_id() -> u64 {
-    NEXT_CALL_ID.fetch_add(1, Ordering::Relaxed)
 }
 
 pub(crate) fn now_ns() -> u64 {
@@ -69,23 +66,29 @@ pub(crate) fn emit_stage(
     emit(serde_json::Value::Object(event));
 }
 
-pub(crate) fn emit_embedding_call(
+pub(crate) fn embedding_call<'a>(
     path: &str,
-    call_id: u64,
     batch_len: usize,
-    chunk_idx: Option<usize>,
-    speaker_idx: Option<usize>,
-    dispatch_start_ns: u64,
-    dispatch_return_ns: u64,
-    readback_done_ns: u64,
-) {
+    tag: Option<EmbeddingProfileTag>,
+    dispatch: impl FnOnce() -> Result<SessionOutputs<'a>, ort::Error>,
+) -> Result<Vec<f32>, ort::Error> {
+    let call_id = NEXT_CALL_ID.fetch_add(1, Ordering::Relaxed);
+    let dispatch_start_ns = now_ns();
+    let outputs = dispatch()?;
+    let dispatch_return_ns = now_ns();
+    let (_, data) = outputs[0].try_extract_tensor::<f32>()?;
+    let values = data.to_vec();
+    if !enabled() {
+        return Ok(values);
+    }
+    let readback_done_ns = now_ns();
     emit(json!({
         "event": "embedding_call",
         "path": path,
         "call_id": call_id,
         "batch_len": batch_len,
-        "chunk_idx": chunk_idx,
-        "speaker_idx": speaker_idx,
+        "chunk_idx": tag.map(|t| t.chunk_idx),
+        "speaker_idx": tag.map(|t| t.speaker_idx),
         "t_dispatch_start_ns": dispatch_start_ns,
         "t_dispatch_return_ns": dispatch_return_ns,
         "t_readback_done_ns": readback_done_ns,
@@ -93,6 +96,7 @@ pub(crate) fn emit_embedding_call(
         "readback_us": (readback_done_ns.saturating_sub(dispatch_return_ns)) as f64 / 1000.0,
         "total_us": (readback_done_ns.saturating_sub(dispatch_start_ns)) as f64 / 1000.0
     }));
+    Ok(values)
 }
 
 fn sanitize_component(name: &str) -> String {

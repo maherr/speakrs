@@ -37,10 +37,7 @@ use paths::{
     multi_mask_model_paths, read_min_num_samples, split_fbank_batched_model_path,
     split_fbank_model_path, split_tail_model_path,
 };
-use tensor::{
-    array1_slice, array2_from_shape_vec, array2_slice_mut, array3_slice_mut,
-    preallocated_run_options,
-};
+use tensor::{array1_slice, array2_from_shape_vec, array3_slice_mut, preallocated_run_options};
 
 const PRIMARY_BATCH_SIZE: usize = 64;
 const DEFAULT_MIGRAPHX_BATCH_SIZE: usize = 32;

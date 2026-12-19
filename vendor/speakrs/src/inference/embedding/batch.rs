@@ -7,7 +7,7 @@ use crate::profiling;
 use super::tensor::{array2_slice, array3_slice};
 use super::{
     EmbeddingModel, FBANK_FEATURES, FBANK_FRAMES, MULTI_MASK_BATCH_SIZE, MaskedEmbeddingInput,
-    NUM_SPEAKERS, PRIMARY_BATCH_SIZE, SplitTailInput, array2_from_shape_vec, array2_slice_mut,
+    NUM_SPEAKERS, PRIMARY_BATCH_SIZE, SplitTailInput, array2_from_shape_vec,
     array3_slice_mut, select_mask, take_batch_verify_quota,
 };
 
@@ -65,34 +65,16 @@ impl EmbeddingModel {
                     .primary_batch_weights_buffer
                     .slice(s![0..self.ort.primary_batch_size, ..]),
             )?;
-            let mut result = Array2::<f32>::zeros((n, 256));
-            {
-                let ort_inputs =
-                    ort::inputs!["waveform" => waveform_tensor, "weights" => weights_tensor];
-                let call_id = profiling::next_call_id();
-                let dispatch_start_ns = profiling::now_ns();
-                let outputs = if let Some(opts) = &self.ort.primary_batch_run_options {
-                    sess.run_with_options(ort_inputs, opts)?
+            let ort_inputs = ort::inputs!["waveform" => waveform_tensor, "weights" => weights_tensor];
+            let mut values = profiling::embedding_call("masked_batch", n, None, || {
+                if let Some(opts) = &self.ort.primary_batch_run_options {
+                    sess.run_with_options(ort_inputs, opts)
                 } else {
-                    sess.run(ort_inputs)?
-                };
-                let dispatch_return_ns = profiling::now_ns();
-                let (_shape, data) = outputs[0].try_extract_tensor::<f32>()?;
-                let output_data = data.to_vec();
-                let readback_done_ns = profiling::now_ns();
-                profiling::emit_embedding_call(
-                    "masked_batch",
-                    call_id,
-                    n,
-                    None,
-                    None,
-                    dispatch_start_ns,
-                    dispatch_return_ns,
-                    readback_done_ns,
-                );
-                array2_slice_mut(&mut result, "batched embedding output")?
-                    .copy_from_slice(&output_data[..n * 256]);
-            }
+                    sess.run(ort_inputs)
+                }
+            })?;
+            values.truncate(n * 256);
+            let result = array2_from_shape_vec(n, 256, values, "batched embedding output")?;
             let verify_quota = take_batch_verify_quota(n);
             if verify_quota > 0 {
                 self.verify_batched_embeddings(&result, &inputs[..verify_quota])?;

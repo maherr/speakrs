@@ -54,26 +54,10 @@ impl EmbeddingModel {
 
         let waveform_tensor = TensorRef::from_array_view(self.buffers.waveform_buffer.view())?;
         let weights_tensor = TensorRef::from_array_view(self.buffers.weights_buffer.view())?;
-        let call_id = profiling::next_call_id();
-        let dispatch_start_ns = profiling::now_ns();
-        let outputs = self
-            .ort
-            .session
-            .run(ort::inputs!["waveform" => waveform_tensor, "weights" => weights_tensor])?;
-        let dispatch_return_ns = profiling::now_ns();
-        let (_shape, data) = outputs[0].try_extract_tensor::<f32>()?;
-        let values = data.to_vec();
-        let readback_done_ns = profiling::now_ns();
-        profiling::emit_embedding_call(
-            "masked_single",
-            call_id,
-            1,
-            profile_tag.map(|tag| tag.chunk_idx),
-            profile_tag.map(|tag| tag.speaker_idx),
-            dispatch_start_ns,
-            dispatch_return_ns,
-            readback_done_ns,
-        );
-        Ok(Array1::from_vec(values))
+        let inputs = ort::inputs!["waveform" => waveform_tensor, "weights" => weights_tensor];
+        profiling::embedding_call("masked_single", 1, profile_tag, || {
+            self.ort.session.run(inputs)
+        })
+        .map(Array1::from_vec)
     }
 }

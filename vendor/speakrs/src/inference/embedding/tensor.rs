@@ -32,15 +32,6 @@ pub(super) fn array2_slice<'a>(
         .ok_or_else(|| ort::Error::new(format!("{context}: array buffer was not contiguous")))
 }
 
-pub(super) fn array2_slice_mut<'a>(
-    array: &'a mut Array2<f32>,
-    context: &'static str,
-) -> Result<&'a mut [f32], ort::Error> {
-    array
-        .as_slice_mut()
-        .ok_or_else(|| ort::Error::new(format!("{context}: array buffer was not contiguous")))
-}
-
 #[cfg(feature = "coreml")]
 pub(super) fn array3_slice<'a>(
     array: &'a Array3<f32>,
