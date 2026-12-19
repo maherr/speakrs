@@ -308,7 +308,6 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
         let mut emb_array: Option<Array3<f32>> = None;
         let mut pending: Vec<PendingEmbedding<'_>> = Vec::with_capacity(batch_size);
         let mut chunk_idx = 0usize;
-        let mut emb_calls = 0u32;
         let mut emb_batched = 0u32;
         let mut emb_single = 0u32;
         let mut total_speakers = 0u32;
@@ -318,6 +317,21 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
         let mut embed_time = std::time::Duration::ZERO;
         let emb_start = std::time::Instant::now();
 
+        let mut flush = |items: &[PendingEmbedding<'_>]| -> Result<(), PipelineError> {
+            let start = std::time::Instant::now();
+            let emb = emb_array.get_or_insert_with(|| {
+                Array3::from_elem((total_windows, self.num_speakers, 256), f32::NAN)
+            });
+            flush_masked(embedding_model, items, emb)?;
+            embed_time += start.elapsed();
+            if items.len() == 1 {
+                emb_single += 1;
+            } else {
+                emb_batched += 1;
+            }
+            Ok(())
+        };
+
         loop {
             let recv_start = std::time::Instant::now();
             let raw_window = match receiver.recv() {
@@ -326,7 +340,7 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
             };
             channel_wait += recv_start.elapsed();
 
-            let decode_start = std::time::Instant::now();
+            let mut decode_start = std::time::Instant::now();
             let decoded = self.powerset.hard_decode(&raw_window);
             let seg = seg_array.get_or_insert_with(|| {
                 Array3::zeros((total_windows, decoded.nrows(), self.num_speakers))
@@ -361,15 +375,9 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
                 });
                 if pending.len() == batch_size {
                     decode_time += decode_start.elapsed();
-                    let flush_start = std::time::Instant::now();
-                    let emb = emb_array.get_or_insert_with(|| {
-                        Array3::from_elem((total_windows, self.num_speakers, 256), f32::NAN)
-                    });
-                    flush_masked(embedding_model, &pending, emb)?;
-                    embed_time += flush_start.elapsed();
-                    emb_calls += 1;
-                    emb_batched += 1;
+                    flush(&pending)?;
                     pending.clear();
+                    decode_start = std::time::Instant::now();
                 }
             }
             decode_time += decode_start.elapsed();
@@ -377,14 +385,7 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
         }
 
         if !pending.is_empty() {
-            let flush_start = std::time::Instant::now();
-            let emb = emb_array.get_or_insert_with(|| {
-                Array3::from_elem((total_windows, self.num_speakers, 256), f32::NAN)
-            });
-            flush_masked(embedding_model, &pending, emb)?;
-            embed_time += flush_start.elapsed();
-            emb_calls += 1;
-            emb_single += 1;
+            flush(&pending)?;
         }
 
         let total_emb = emb_start.elapsed();
@@ -393,7 +394,7 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
             total_speakers,
             skipped_speakers,
             active_speakers = total_speakers - skipped_speakers,
-            emb_calls,
+            emb_calls = emb_single + emb_batched,
             emb_batched,
             emb_single,
             channel_wait_ms = channel_wait.as_millis(),
