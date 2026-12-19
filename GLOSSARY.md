@@ -13,3 +13,5 @@ Diarization identifies who spoke when in a recording.
 **Speaker turn** is a time interval attributed to one speaker. Turns from different speakers may overlap.
 
 **Segmentation window** is a ten-second slice of audio. The **step** is the time between the starts of adjacent windows. A final partial window can include silence after the recording ends.
+
+**Embedding session** is a loaded model ready to produce speaker embeddings. A batched session accepts multiple inputs together. A split model separates audio features from the speaker-specific calculation called the **tail**.

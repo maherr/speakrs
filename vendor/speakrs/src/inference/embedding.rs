@@ -34,8 +34,8 @@ pub(crate) use chunk::{ChunkEmbeddingSession, ChunkResourceBundle, ChunkSessionI
 #[cfg(feature = "coreml")]
 use paths::fp32_coreml_path;
 use paths::{
-    multi_mask_model_path, read_min_num_samples, select_mask,
-    split_fbank_batched_model_path, split_fbank_model_path, split_tail_model_path,
+    multi_mask_model_path, read_min_num_samples, select_mask, split_fbank_batched_model_path,
+    split_fbank_model_path, split_tail_model_path,
 };
 use tensor::{
     array1_slice, array2_from_shape_vec, array2_slice_mut, array3_slice_mut,
@@ -78,10 +78,10 @@ struct EmbeddingMeta {
     window_samples: usize,
     mask_frames: usize,
     min_num_samples: usize,
-    primary_batch_size: usize,
 }
 
 struct OrtEmbeddingState {
+    primary_batch_size: usize,
     session: Session,
     primary_batched_session: Option<Session>,
     split_fbank_session: Option<Session>,
@@ -96,39 +96,22 @@ struct OrtEmbeddingState {
 
 #[cfg(feature = "coreml")]
 struct CoreMlEmbeddingState {
-    #[cfg(feature = "coreml")]
     native_tail_session: Option<CoreMlModel>,
-    #[cfg(feature = "coreml")]
     native_tail_batched_session: Option<CoreMlModel>,
-    #[cfg(feature = "coreml")]
     native_tail_primary_batched_session: Option<CoreMlModel>,
-    #[cfg(feature = "coreml")]
     native_fbank_session: Option<Arc<SharedCoreMlModel>>,
-    #[cfg(feature = "coreml")]
     native_fbank_batched_session: Option<SharedCoreMlModel>,
-    #[cfg(feature = "coreml")]
     native_fbank_30s_session: Option<Arc<SharedCoreMlModel>>,
-    #[cfg(feature = "coreml")]
     cached_fbank_30s_shape: CachedInputShape,
-    #[cfg(feature = "coreml")]
     native_multi_mask_session: Option<SharedCoreMlModel>,
-    #[cfg(feature = "coreml")]
     native_chunk_compute_units: MLComputeUnits,
-    #[cfg(feature = "coreml")]
     native_chunk_specs: Vec<ChunkSessionSpec>,
-    #[cfg(feature = "coreml")]
     native_chunk_sessions: Vec<ChunkEmbeddingSession>,
-    #[cfg(feature = "coreml")]
     cached_tail_fbank_shape: CachedInputShape,
-    #[cfg(feature = "coreml")]
     cached_tail_weights_shape: CachedInputShape,
-    #[cfg(feature = "coreml")]
     cached_fbank_single_shape: CachedInputShape,
-    #[cfg(feature = "coreml")]
     cached_fbank_batch_shape: CachedInputShape,
-    #[cfg(feature = "coreml")]
     cached_multi_mask_fbank_shape: CachedInputShape,
-    #[cfg(feature = "coreml")]
     cached_multi_mask_masks_shape: CachedInputShape,
 }
 
@@ -182,11 +165,7 @@ impl EmbeddingModel {
 
     /// Maximum batch size for the primary (fused) embedding session
     pub fn primary_batch_size(&self) -> usize {
-        if self.ort.primary_batched_session.is_some() {
-            self.meta.primary_batch_size
-        } else {
-            1
-        }
+        self.ort.primary_batch_size
     }
 
     /// Choose the best batch length given the number of pending embeddings
@@ -196,54 +175,7 @@ impl EmbeddingModel {
 
     /// Reload all ORT sessions from disk, resetting internal state
     pub fn reset_session(&mut self) -> Result<(), ort::Error> {
-        self.meta.primary_batch_size = configured_primary_batch_size(self.meta.mode);
-        self.ort.session = Self::build_session(
-            &self.meta.model_path,
-            self.meta.mode,
-        )?;
-        self.ort.primary_batched_session = if self.meta.primary_batch_size <= 1 {
-            None
-        } else {
-            batched_model_path(&self.meta.model_path, self.meta.primary_batch_size)
-                .filter(|path| path.exists())
-                .map(|path| Self::build_session(&path, self.meta.mode))
-                .transpose()?
-        };
-        self.meta.primary_batch_size = if self.ort.primary_batched_session.is_some() {
-            self.meta.primary_batch_size
-        } else {
-            1
-        };
-        let split_fbank_path = split_fbank_model_path(&self.meta.model_path);
-        let split_tail_path = split_tail_model_path(&self.meta.model_path, 1);
-        let split_tail_batched_path =
-            split_tail_model_path(&self.meta.model_path, CHUNK_SPEAKER_BATCH_SIZE);
-        let split_primary_tail_batched_path =
-            split_tail_model_path(&self.meta.model_path, PRIMARY_BATCH_SIZE);
-        let use_split_backend = !matches!(self.meta.mode, ExecutionMode::MiGraphX)
-            && Self::split_backend_available(&self.meta.model_path);
-        let split_fbank_batched_path = split_fbank_batched_model_path(&self.meta.model_path);
-        self.ort.split_fbank_session = use_split_backend
-            .then(|| Self::build_fbank_session(&split_fbank_path))
-            .transpose()?;
-        self.ort.split_fbank_batched_session = use_split_backend
-            .then_some(split_fbank_batched_path)
-            .filter(|path| path.exists())
-            .map(|path| Self::build_fbank_session(&path))
-            .transpose()?;
-        self.ort.split_tail_session = use_split_backend
-            .then(|| Self::build_session(&split_tail_path, self.meta.mode))
-            .transpose()?;
-        self.ort.split_tail_batched_session = use_split_backend
-            .then_some(split_tail_batched_path)
-            .filter(|path| path.exists())
-            .map(|path| Self::build_session(&path, self.meta.mode))
-            .transpose()?;
-        self.ort.split_primary_tail_batched_session = use_split_backend
-            .then_some(split_primary_tail_batched_path)
-            .filter(|path| path.exists())
-            .map(|path| Self::build_session(&path, self.meta.mode))
-            .transpose()?;
+        self.ort = OrtEmbeddingState::load(&self.meta.model_path, self.meta.mode)?;
         #[cfg(feature = "coreml")]
         {
             // keep existing compute units on reload
@@ -258,23 +190,6 @@ impl EmbeddingModel {
                 Self::chunk_session_specs(&self.meta.model_path, self.meta.mode);
             self.coreml.native_chunk_sessions.clear();
         }
-        self.ort.multi_mask_session = if matches!(self.meta.mode, ExecutionMode::MiGraphX) {
-            None
-        } else {
-            multi_mask_model_path(&self.meta.model_path, 1)
-                .filter(|p| p.exists())
-                .map(|p| Self::build_session(&p, self.meta.mode))
-                .transpose()?
-        };
-        self.ort.multi_mask_batched_session =
-            if matches!(self.meta.mode, ExecutionMode::MiGraphX) {
-                None
-            } else {
-                multi_mask_model_path(&self.meta.model_path, PRIMARY_BATCH_SIZE)
-                    .filter(|p| p.exists())
-                    .map(|p| Self::build_session(&p, self.meta.mode))
-                    .transpose()?
-            };
         Ok(())
     }
 

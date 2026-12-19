@@ -21,7 +21,7 @@ impl EmbeddingModel {
             .ort
             .primary_batched_session
             .as_mut()
-            .filter(|_| inputs.len() > 1 && inputs.len() <= self.meta.primary_batch_size)
+            .filter(|_| inputs.len() > 1 && inputs.len() <= self.ort.primary_batch_size)
         {
             for (batch_idx, input) in inputs.iter().enumerate() {
                 let used_mask = select_mask(
@@ -45,25 +45,25 @@ impl EmbeddingModel {
             }
 
             let n = inputs.len();
-            if n < self.meta.primary_batch_size {
+            if n < self.ort.primary_batch_size {
                 self.buffers
                     .primary_batch_waveform_buffer
-                    .slice_mut(s![n..self.meta.primary_batch_size, .., ..])
+                    .slice_mut(s![n..self.ort.primary_batch_size, .., ..])
                     .fill(0.0);
                 self.buffers
                     .primary_batch_weights_buffer
-                    .slice_mut(s![n..self.meta.primary_batch_size, ..])
+                    .slice_mut(s![n..self.ort.primary_batch_size, ..])
                     .fill(0.0);
             }
             let waveform_tensor = TensorRef::from_array_view(
                 self.buffers
                     .primary_batch_waveform_buffer
-                    .slice(s![0..self.meta.primary_batch_size, .., ..]),
+                    .slice(s![0..self.ort.primary_batch_size, .., ..]),
             )?;
             let weights_tensor = TensorRef::from_array_view(
                 self.buffers
                     .primary_batch_weights_buffer
-                    .slice(s![0..self.meta.primary_batch_size, ..]),
+                    .slice(s![0..self.ort.primary_batch_size, ..]),
             )?;
             let mut result = Array2::<f32>::zeros((n, 256));
             {
