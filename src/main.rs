@@ -3,6 +3,7 @@ use speakrs::pipeline::{FRAME_DURATION_SECONDS, FRAME_STEP_SECONDS};
 use speakrs::{ExecutionMode, ModelManager, OwnedDiarizationPipeline};
 use speakrs_cli::preload_migraphx_tf_stub;
 use std::env;
+use std::path::PathBuf;
 use std::process;
 use std::time::Instant;
 
@@ -62,33 +63,28 @@ fn parse_args(args: &[String]) -> Result<Option<(ExecutionMode, &str)>, String> 
     Ok(Some((mode, wav_path.ok_or("Missing WAV file path")?)))
 }
 
-/// The library's file list for the CUDA modes leaves out one model its loader
-/// opens, so a first CUDA run on a clean cache could not start.
-const CUDA_EXTRA_MODEL_FILES: &[&str] = &["wespeaker-voxceleb-resnet34-tail.onnx"];
-
 /// The CUDA modes download more model files than the others, and the library
 /// picks its code path from the files it finds beside the base models. Their
 /// own cache keeps a CPU or MIGraphX run on the files it has always had.
-fn cuda_model_cache_dir() -> std::path::PathBuf {
+fn cuda_model_cache_dir() -> PathBuf {
     let base = env::var_os("XDG_CACHE_HOME")
-        .map(std::path::PathBuf::from)
+        .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .or_else(|| env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".cache")))
-        .unwrap_or_else(|| std::path::PathBuf::from(".cache"));
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+        .unwrap_or_else(|| PathBuf::from(".cache"));
     base.join("speakrs-cli").join("cuda-models")
 }
 
-fn load_pipeline(mode: ExecutionMode) -> Result<OwnedDiarizationPipeline, String> {
-    if !matches!(mode, ExecutionMode::Cuda | ExecutionMode::CudaFast) {
-        return OwnedDiarizationPipeline::from_pretrained(mode).map_err(|e| e.to_string());
-    }
-    let manager =
-        ModelManager::with_cache_dir(cuda_model_cache_dir()).map_err(|e| e.to_string())?;
-    let models_dir = manager.ensure(mode).map_err(|e| e.to_string())?;
-    for file in CUDA_EXTRA_MODEL_FILES {
-        manager.get(file).map_err(|e| e.to_string())?;
-    }
-    OwnedDiarizationPipeline::from_dir(models_dir, mode).map_err(|e| e.to_string())
+fn load_pipeline(
+    mode: ExecutionMode,
+) -> Result<OwnedDiarizationPipeline, speakrs::pipeline::PipelineError> {
+    let manager = match mode {
+        ExecutionMode::Cuda | ExecutionMode::CudaFast => {
+            ModelManager::with_cache_dir(cuda_model_cache_dir())?
+        }
+        _ => ModelManager::new()?,
+    };
+    OwnedDiarizationPipeline::from_dir(manager.ensure(mode)?, mode)
 }
 
 fn print_usage() {

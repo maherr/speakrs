@@ -90,11 +90,11 @@ impl ModelManager {
     /// Ensure all files for a mode are downloaded, return base models dir
     pub fn ensure(&self, mode: ExecutionMode) -> Result<PathBuf, hf_hub::api::sync::ApiError> {
         let files = required_files(mode);
-        for file in &files {
-            self.repo.get(file)?;
+        // The first base file and all mode-specific files share a snapshot directory.
+        let first = self.get(&files[0])?;
+        for file in &files[1..] {
+            self.get(file)?;
         }
-        // all files land in the same snapshot dir
-        let first = self.repo.get(&files[0])?;
         let Some(parent) = first.parent() else {
             return Ok(first);
         };
@@ -115,8 +115,8 @@ const PLDA_FILES: &[&str] = &[
 
 #[cfg(feature = "online")]
 const ONNX_FILES: &[&str] = &[
-    "segmentation-3.0.onnx",
-    "wespeaker-voxceleb-resnet34.onnx",
+    SEGMENTATION_ONNX,
+    EMBEDDING_ONNX,
     "wespeaker-voxceleb-resnet34.onnx.data",
 ];
 
@@ -132,50 +132,85 @@ fn mlmodelc_files(name: &str) -> Vec<String> {
 
 #[cfg(feature = "online")]
 fn required_files(mode: ExecutionMode) -> Vec<String> {
-    let mut files: Vec<String> = PLDA_FILES.iter().map(|s| s.to_string()).collect();
+    let mut files: Vec<_> = PLDA_FILES
+        .iter()
+        .chain(ONNX_FILES)
+        .map(|s| s.to_string())
+        .collect();
+    if matches!(mode, ExecutionMode::Cpu | ExecutionMode::MiGraphX) {
+        return files;
+    }
 
-    match mode {
-        ExecutionMode::Cpu | ExecutionMode::MiGraphX => {
-            files.extend(ONNX_FILES.iter().map(|s| s.to_string()));
-        }
-        ExecutionMode::Cuda | ExecutionMode::CudaFast => {
-            files.extend(ONNX_FILES.iter().map(|s| s.to_string()));
-            // split models for multi-mask embedding (CPU fbank + GPU multi-mask)
-            files.push("wespeaker-fbank.onnx".to_string());
-            files.push("wespeaker-fbank-b32.onnx".to_string());
-            files.push("wespeaker-multimask-tail.onnx".to_string());
-            files.push("wespeaker-multimask-tail-b32.onnx".to_string());
-            // batched seg/emb models
-            files.push("segmentation-3.0-b32.onnx".to_string());
-            files.push("wespeaker-voxceleb-resnet34-b64.onnx".to_string());
-        }
-        ExecutionMode::CoreMl | ExecutionMode::CoreMlFast => {
-            // CoreML modes still need the ONNX segmentation model for the constructor
-            files.push("segmentation-3.0.onnx".to_string());
-            files.push("wespeaker-voxceleb-resnet34.onnx".to_string());
-            files.push("wespeaker-voxceleb-resnet34.onnx.data".to_string());
-            // b32 batched ONNX for segmentation
-            files.push("segmentation-3.0-b32.onnx".to_string());
-            // split ONNX models for embedding
-            files.push("wespeaker-fbank.onnx".to_string());
-            files.push("wespeaker-fbank-b32.onnx".to_string());
-            files.push("wespeaker-voxceleb-resnet34-tail.onnx".to_string());
-            files.push("wespeaker-voxceleb-resnet34-tail-b3.onnx".to_string());
-            files.push("wespeaker-voxceleb-resnet34-tail-b32.onnx".to_string());
-            // FP32 CoreML models
-            files.extend(mlmodelc_files("segmentation-3.0-b32.mlmodelc"));
-            files.extend(mlmodelc_files("segmentation-3.0.mlmodelc"));
-            files.extend(mlmodelc_files("wespeaker-fbank-b32.mlmodelc"));
-            files.extend(mlmodelc_files("wespeaker-fbank.mlmodelc"));
-            files.extend(mlmodelc_files(
-                "wespeaker-voxceleb-resnet34-tail-b3.mlmodelc",
-            ));
-            files.extend(mlmodelc_files(
-                "wespeaker-voxceleb-resnet34-tail-b32.mlmodelc",
-            ));
-            files.extend(mlmodelc_files("wespeaker-voxceleb-resnet34-tail.mlmodelc"));
+    // The split backend always opens the single-speaker tail, even with multi-mask models.
+    files.extend(
+        [
+            "wespeaker-fbank.onnx",
+            "wespeaker-fbank-b32.onnx",
+            "wespeaker-voxceleb-resnet34-tail.onnx",
+            "segmentation-3.0-b32.onnx",
+        ]
+        .map(String::from),
+    );
+    if matches!(mode, ExecutionMode::Cuda | ExecutionMode::CudaFast) {
+        files.extend(
+            [
+                "wespeaker-multimask-tail.onnx",
+                "wespeaker-multimask-tail-b32.onnx",
+                "wespeaker-voxceleb-resnet34-b64.onnx",
+            ]
+            .map(String::from),
+        );
+    } else {
+        files.push("wespeaker-voxceleb-resnet34-tail-b3.onnx".to_string());
+        files.push("wespeaker-voxceleb-resnet34-tail-b32.onnx".to_string());
+        for model in [
+            "segmentation-3.0-b32.mlmodelc",
+            "segmentation-3.0.mlmodelc",
+            "wespeaker-fbank-b32.mlmodelc",
+            "wespeaker-fbank.mlmodelc",
+            "wespeaker-voxceleb-resnet34-tail-b3.mlmodelc",
+            "wespeaker-voxceleb-resnet34-tail-b32.mlmodelc",
+            "wespeaker-voxceleb-resnet34-tail.mlmodelc",
+        ] {
+            files.extend(mlmodelc_files(model));
         }
     }
 
     files
+}
+
+#[cfg(all(test, feature = "online"))]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn each_mode_has_one_complete_model_set() {
+        use ExecutionMode::*;
+        for mode in [Cpu, MiGraphX, Cuda, CudaFast, CoreMl, CoreMlFast] {
+            let files = required_files(mode);
+            let unique: HashSet<_> = files.iter().map(String::as_str).collect();
+            assert_eq!(unique.len(), files.len(), "{mode}");
+            for file in PLDA_FILES.iter().chain(ONNX_FILES) {
+                assert!(unique.contains(file), "{mode} needs {file}");
+            }
+            let split = !matches!(mode, Cpu | MiGraphX);
+            assert_eq!(unique.contains("wespeaker-fbank.onnx"), split);
+            assert_eq!(
+                unique.contains("wespeaker-voxceleb-resnet34-tail.onnx"),
+                split,
+                "{mode}"
+            );
+            assert_eq!(
+                unique.contains("wespeaker-multimask-tail-b32.onnx"),
+                matches!(mode, Cuda | CudaFast)
+            );
+            let expected = match mode {
+                Cpu | MiGraphX => 10,
+                Cuda | CudaFast => 17,
+                CoreMl | CoreMlFast => 44,
+            };
+            assert_eq!(files.len(), expected, "{mode}");
+        }
+    }
 }
