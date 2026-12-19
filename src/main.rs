@@ -3,8 +3,9 @@ use speakrs::{ExecutionMode, ModelManager, OwnedDiarizationPipeline, Segment};
 use speakrs_cli::preload_migraphx_tf_stub;
 use std::collections::HashSet;
 use std::env;
+use std::io::{self, Write};
 use std::path::PathBuf;
-use std::process;
+use std::process::ExitCode;
 use std::time::Instant;
 
 #[derive(Serialize)]
@@ -118,62 +119,20 @@ fn decode_wav(
     Ok(samples)
 }
 
-fn main() {
-    let args: Vec<String> = env::args().collect();
-
-    let (mode, wav_path) = match parse_args(&args) {
-        Ok(Some(parsed)) => parsed,
-        Ok(None) => {
-            print_usage();
-            process::exit(0);
-        }
-        Err(message) => {
-            eprintln!("{message}");
-            print_usage();
-            process::exit(1);
-        }
-    };
-
-    // Load audio
-    let samples = match load_wav(wav_path) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("Error loading audio: {}", e);
-            process::exit(1);
-        }
-    };
-
+fn run(mode: ExecutionMode, wav_path: &str) -> Result<(), String> {
+    let samples = load_wav(wav_path).map_err(|err| format!("Error loading audio: {err}"))?;
     let duration_secs = samples.len() as f64 / f64::from(SAMPLE_RATE);
 
-    eprintln!("Using {} mode", mode.as_str());
-
-    let _migraphx_tf_stub = match preload_migraphx_tf_stub(mode == ExecutionMode::MiGraphX) {
-        Ok(handle) => handle,
-        Err(err) => {
-            eprintln!("{err}");
-            process::exit(1);
-        }
-    };
-
-    // Initialize pipeline (downloads models on first run)
-    let mut pipeline = match load_pipeline(mode) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("Error initializing pipeline: {}", e);
-            process::exit(1);
-        }
-    };
-
+    eprintln!("Using {mode} mode");
+    let _stub = preload_migraphx_tf_stub(mode == ExecutionMode::MiGraphX)?;
+    let mut pipeline =
+        load_pipeline(mode).map_err(|err| format!("Error initializing pipeline: {err}"))?;
     let mut config = pipeline.pipeline_config();
     config.merge_gap = 0.5;
     let start = Instant::now();
-    let result = match pipeline.run_with_config(&samples, "file1", &config) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("Error running diarization: {}", e);
-            process::exit(1);
-        }
-    };
+    let result = pipeline
+        .run_with_config(&samples, "file1", &config)
+        .map_err(|err| format!("Error running diarization: {err}"))?;
     let processing_secs = start.elapsed().as_secs_f64();
 
     let speakers = result
@@ -190,7 +149,32 @@ fn main() {
         execution_mode: mode.as_str(),
     };
 
-    println!("{}", serde_json::to_string(&output).unwrap());
+    let mut stdout = io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &output)
+        .map_err(|err| format!("Error writing JSON: {err}"))?;
+    writeln!(stdout).map_err(|err| format!("Error writing JSON: {err}"))
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().collect();
+    match parse_args(&args) {
+        Ok(Some((mode, path))) => match run(mode, path) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(None) => {
+            print_usage();
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            print_usage();
+            ExitCode::FAILURE
+        }
+    }
 }
 
 #[cfg(test)]
