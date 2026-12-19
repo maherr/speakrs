@@ -1,7 +1,7 @@
 use ndarray::Array2;
 
 /// A single speaker turn with start/end times in seconds
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Segment {
     /// Start time in seconds
     pub start: f64,
@@ -177,6 +177,20 @@ mod tests {
         let merged = merge_segments(&segments, 0.1);
 
         assert_eq!(merged.len(), 2);
+    }
+
+    #[test]
+    fn merge_respects_strict_gap_and_intervening_speakers() {
+        let turns = [
+            Segment::new(0.0, 1.0, "a"),
+            Segment::new(1.25, 2.0, "a"),
+            Segment::new(2.5, 3.0, "a"),
+            Segment::new(2.75, 3.25, "b"),
+            Segment::new(3.125, 4.0, "a"),
+        ];
+        let merged = merge_segments(&turns, 0.5);
+        assert_eq!(merged[0], Segment::new(0.0, 2.0, "a"));
+        assert_eq!(merged[1..], turns[2..]);
     }
 
     #[test]

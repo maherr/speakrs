@@ -121,6 +121,10 @@ features = ["ndarray"]
 [dependencies.rayon]
 version = "1.11.0"
 
+[dependencies.serde]
+version = "1"
+features = ["derive"]
+
 [dependencies.serde_json]
 version = "1"
 

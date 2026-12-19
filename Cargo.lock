@@ -1831,6 +1831,7 @@ dependencies = [
  "ndarray-npy",
  "ort",
  "rayon",
+ "serde",
  "serde_json",
  "thiserror",
  "tracing",

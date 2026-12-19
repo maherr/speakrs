@@ -2027,6 +2027,7 @@ dependencies = [
  "objc2-foundation",
  "ort",
  "rayon",
+ "serde",
  "serde_json",
  "thiserror",
  "tracing",

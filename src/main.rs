@@ -1,18 +1,11 @@
 use serde::Serialize;
-use speakrs::pipeline::{FRAME_DURATION_SECONDS, FRAME_STEP_SECONDS};
-use speakrs::{ExecutionMode, ModelManager, OwnedDiarizationPipeline};
+use speakrs::{ExecutionMode, ModelManager, OwnedDiarizationPipeline, Segment};
 use speakrs_cli::preload_migraphx_tf_stub;
+use std::collections::HashSet;
 use std::env;
 use std::path::PathBuf;
 use std::process;
 use std::time::Instant;
-
-#[derive(Serialize)]
-struct Segment {
-    start: f64,
-    end: f64,
-    speaker: String,
-}
 
 #[derive(Serialize)]
 struct DiarizationResult {
@@ -171,9 +164,10 @@ fn main() {
         }
     };
 
-    // Run diarization
+    let mut config = pipeline.pipeline_config();
+    config.merge_gap = 0.5;
     let start = Instant::now();
-    let result = match pipeline.run(&samples) {
+    let result = match pipeline.run_with_config(&samples, "file1", &config) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("Error running diarization: {}", e);
@@ -182,35 +176,15 @@ fn main() {
     };
     let processing_secs = start.elapsed().as_secs_f64();
 
-    // Extract segments
-    let raw_segments = result
-        .discrete_diarization
-        .to_segments(FRAME_STEP_SECONDS, FRAME_DURATION_SECONDS);
-
-    let mut segments: Vec<Segment> = Vec::new();
-    let mut speakers = std::collections::HashSet::new();
-
-    for seg in raw_segments {
-        speakers.insert(seg.speaker.clone());
-
-        // Merge consecutive segments from same speaker
-        if let Some(last) = segments.last_mut() {
-            if last.speaker == seg.speaker && (seg.start - last.end).abs() < 0.5 {
-                last.end = seg.end;
-                continue;
-            }
-        }
-
-        segments.push(Segment {
-            start: seg.start,
-            end: seg.end,
-            speaker: seg.speaker,
-        });
-    }
-
+    let speakers = result
+        .segments
+        .iter()
+        .map(|segment| segment.speaker.as_str())
+        .collect::<HashSet<_>>()
+        .len();
     let output = DiarizationResult {
-        segments,
-        speakers: speakers.len(),
+        segments: result.segments,
+        speakers,
         duration_secs,
         processing_secs,
         execution_mode: mode.as_str(),
