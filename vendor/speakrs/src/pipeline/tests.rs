@@ -28,17 +28,8 @@ fn extract_embeddings(
         seg_model.window_samples(),
         decoded_segmentations.nchunks(),
     );
-    let embedding_path = if emb_model.prefers_multi_mask_path()
-        && emb_model.multi_mask_batch_size() > 0
-    {
-        EmbeddingPath::MultiMask
-    } else if emb_model.prefers_chunk_embedding_path() && emb_model.split_primary_batch_size() > 0 {
-        EmbeddingPath::Split
-    } else {
-        EmbeddingPath::Masked
-    };
     decoded_segmentations
-        .extract_embeddings(audio, emb_model, &layout, embedding_path)
+        .extract_embeddings(audio, emb_model, &layout)
         .map(|chunk_embeddings| chunk_embeddings.0)
 }
 

@@ -49,9 +49,9 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
         &self,
         receiver: crossbeam_channel::Receiver<Array2<f32>>,
         embedding_model: &mut EmbeddingModel,
-        batch_size: usize,
-        min_num_samples: usize,
     ) -> Result<ConcurrentEmbeddingResult, PipelineError> {
+        let batch_size = embedding_model.split_primary_batch_size();
+        let min_num_samples = embedding_model.min_num_samples();
         let total_windows = self.total_windows();
         let mut seg_array: Option<Array3<f32>> = None;
         let mut emb_array: Option<Array3<f32>> = None;
@@ -131,9 +131,9 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
         &self,
         receiver: crossbeam_channel::Receiver<Array2<f32>>,
         embedding_model: &mut EmbeddingModel,
-        batch_size: usize,
-        min_num_samples: usize,
     ) -> Result<ConcurrentEmbeddingResult, PipelineError> {
+        let batch_size = embedding_model.multi_mask_batch_size();
+        let min_num_samples = embedding_model.min_num_samples();
         let total_windows = self.total_windows();
         let mut seg_array: Option<Array3<f32>> = None;
         let mut emb_array: Option<Array3<f32>> = None;
@@ -301,8 +301,8 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
         &self,
         receiver: crossbeam_channel::Receiver<Array2<f32>>,
         embedding_model: &mut EmbeddingModel,
-        batch_size: usize,
     ) -> Result<ConcurrentEmbeddingResult, PipelineError> {
+        let batch_size = embedding_model.primary_batch_size();
         let total_windows = self.total_windows();
         let mut seg_array: Option<Array3<f32>> = None;
         let mut emb_array: Option<Array3<f32>> = None;
@@ -376,17 +376,15 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
             chunk_idx += 1;
         }
 
-        while !pending.is_empty() {
-            let batch_len = embedding_model.best_batch_len(pending.len());
+        if !pending.is_empty() {
             let flush_start = std::time::Instant::now();
             let emb = emb_array.get_or_insert_with(|| {
                 Array3::from_elem((total_windows, self.num_speakers, 256), f32::NAN)
             });
-            flush_masked(embedding_model, &pending[..batch_len], emb)?;
+            flush_masked(embedding_model, &pending, emb)?;
             embed_time += flush_start.elapsed();
             emb_calls += 1;
             emb_single += 1;
-            pending.drain(..batch_len);
         }
 
         let total_emb = emb_start.elapsed();

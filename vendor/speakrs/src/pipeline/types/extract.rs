@@ -18,9 +18,6 @@ impl DecodedSegmentations {
     }
 
     pub(in crate::pipeline) fn num_speakers(&self) -> usize {
-        if self.0.ndim() < 3 {
-            return 0;
-        }
         self.0.shape()[2]
     }
 
@@ -34,13 +31,12 @@ impl DecodedSegmentations {
         audio: &[f32],
         emb_model: &mut EmbeddingModel,
         layout: &ChunkLayout,
-        embedding_path: EmbeddingPath,
     ) -> Result<ChunkEmbeddings, PipelineError> {
         let num_chunks = self.0.shape()[0];
         let num_speakers = self.0.shape()[2];
         let mut embeddings = Array3::<f32>::from_elem((num_chunks, num_speakers, 256), f32::NAN);
 
-        match embedding_path {
+        match EmbeddingPath::for_model(emb_model) {
             EmbeddingPath::MultiMask => {
                 self.extract_multi_mask_embeddings(audio, emb_model, layout, &mut embeddings)?
             }
@@ -115,10 +111,8 @@ impl DecodedSegmentations {
             }
         }
 
-        while !pending.is_empty() {
-            let batch_len = emb_model.best_batch_len(pending.len());
-            flush_masked(emb_model, &pending[..batch_len], embeddings)?;
-            pending.drain(..batch_len);
+        if !pending.is_empty() {
+            flush_masked(emb_model, &pending, embeddings)?;
         }
 
         Ok(())

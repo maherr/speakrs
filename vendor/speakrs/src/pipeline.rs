@@ -52,8 +52,8 @@ use crate::clustering::plda::PldaTransform;
 use crate::inference::ExecutionMode;
 use crate::inference::embedding::EmbeddingModel;
 use crate::inference::segmentation::SegmentationModel;
-use crate::profiling;
 use crate::powerset::PowersetMapping;
+use crate::profiling;
 
 /// Shared run/query methods for both owned and borrowed pipeline facades.
 /// Both structs provide `runner()`, `mode`, and `seg_model` with compatible types
@@ -264,6 +264,20 @@ struct PipelineRunner<'a> {
     powerset: &'a PowersetMapping,
 }
 
+impl EmbeddingPath {
+    fn for_model(model: &EmbeddingModel) -> EmbeddingPath {
+        let path = if model.prefers_multi_mask_path() && model.multi_mask_batch_size() > 0 {
+            EmbeddingPath::MultiMask
+        } else if model.prefers_chunk_embedding_path() && model.split_primary_batch_size() > 0 {
+            EmbeddingPath::Split
+        } else {
+            EmbeddingPath::Masked
+        };
+        debug!(?path, "Embedding path selected");
+        path
+    }
+}
+
 impl<'a> PipelineRunner<'a> {
     fn run(
         &mut self,
@@ -302,22 +316,6 @@ impl<'a> PipelineRunner<'a> {
         } else {
             InferencePath::Sequential
         }
-    }
-
-    fn embedding_path(&self) -> EmbeddingPath {
-        let path = if self.emb_model.prefers_multi_mask_path()
-            && self.emb_model.multi_mask_batch_size() > 0
-        {
-            EmbeddingPath::MultiMask
-        } else if self.emb_model.prefers_chunk_embedding_path()
-            && self.emb_model.split_primary_batch_size() > 0
-        {
-            EmbeddingPath::Split
-        } else {
-            EmbeddingPath::Masked
-        };
-        debug!(?path, "Embedding path selected");
-        path
     }
 
     fn run_batch(
@@ -395,12 +393,7 @@ impl<'a> PipelineRunner<'a> {
             segmentations.nchunks(),
         );
         let embedding_start_ns = profiling::now_ns();
-        let embeddings = segmentations.extract_embeddings(
-            audio,
-            self.emb_model,
-            &layout,
-            self.embedding_path(),
-        )?;
+        let embeddings = segmentations.extract_embeddings(audio, self.emb_model, &layout)?;
         let embedding_end_ns = profiling::now_ns();
         profiling::emit_stage(
             "embedding_total",
@@ -442,13 +435,7 @@ impl<'a> PipelineRunner<'a> {
             window_samples: layout.window_samples,
             num_speakers: 3,
         };
-        let embedding_path = self.embedding_path();
-        let batch_size = match embedding_path {
-            EmbeddingPath::MultiMask => self.emb_model.multi_mask_batch_size(),
-            EmbeddingPath::Split => self.emb_model.split_primary_batch_size(),
-            EmbeddingPath::Masked => self.emb_model.primary_batch_size(),
-        };
-        let min_num_samples = self.emb_model.min_num_samples();
+        let embedding_path = EmbeddingPath::for_model(self.emb_model);
         let (tx, rx) = crossbeam_channel::bounded::<Array2<f32>>(64);
 
         let inference_start = std::time::Instant::now();
@@ -471,21 +458,11 @@ impl<'a> PipelineRunner<'a> {
             };
 
             let embedding_result = match embedding_path {
-                EmbeddingPath::MultiMask => concurrent_embedding_runner.run_multi_mask(
-                    rx,
-                    self.emb_model,
-                    batch_size,
-                    min_num_samples,
-                ),
-                EmbeddingPath::Split => concurrent_embedding_runner.run_split(
-                    rx,
-                    self.emb_model,
-                    batch_size,
-                    min_num_samples,
-                ),
-                EmbeddingPath::Masked => {
-                    concurrent_embedding_runner.run_masked(rx, self.emb_model, batch_size)
+                EmbeddingPath::MultiMask => {
+                    concurrent_embedding_runner.run_multi_mask(rx, self.emb_model)
                 }
+                EmbeddingPath::Split => concurrent_embedding_runner.run_split(rx, self.emb_model),
+                EmbeddingPath::Masked => concurrent_embedding_runner.run_masked(rx, self.emb_model),
             };
 
             let segmentation_result =
