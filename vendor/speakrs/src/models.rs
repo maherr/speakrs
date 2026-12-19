@@ -93,19 +93,46 @@ impl ModelManager {
         self.repo.get(filename.as_ref())
     }
 
-    /// Ensure all files for a mode are downloaded, return base models dir
+    /// Resolve a complete model snapshot. A revision change during lookup is an error.
     pub fn ensure(&self, mode: ExecutionMode) -> Result<PathBuf, hf_hub::api::sync::ApiError> {
-        let files = required_files(mode);
-        // The first base file and all mode-specific files share a snapshot directory.
-        let first = self.get(&files[0])?;
-        for file in &files[1..] {
-            self.get(file)?;
-        }
-        let Some(parent) = first.parent() else {
-            return Ok(first);
-        };
-        Ok(parent.to_path_buf())
+        resolve_snapshot(mode, |name| self.get(name))
     }
+}
+
+#[cfg(feature = "online")]
+fn resolve_snapshot(
+    mode: ExecutionMode,
+    mut get: impl FnMut(&str) -> Result<PathBuf, hf_hub::api::sync::ApiError>,
+) -> Result<PathBuf, hf_hub::api::sync::ApiError> {
+    use std::io::{Error, ErrorKind};
+
+    let files = required_files(mode);
+    // The first PLDA file lives at the snapshot root. Compare logical paths:
+    // Hugging Face can symlink individual files to shared blobs outside it.
+    let first = get(&files[0])?;
+    let dir = first
+        .parent()
+        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "missing model snapshot directory"))?;
+    for name in &files[1..] {
+        if get(name)? != dir.join(name) {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                format!("model snapshot changed while resolving {name}, retry model loading"),
+            )
+            .into());
+        }
+    }
+    // A cached entry can be a directory, or disappear while later files resolve.
+    for name in &files {
+        if !dir.join(name).is_file() {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                format!("incomplete model snapshot, expected a file at {name}"),
+            )
+            .into());
+        }
+    }
+    Ok(dir.to_path_buf())
 }
 
 #[cfg(feature = "online")]
@@ -189,6 +216,66 @@ fn required_files(mode: ExecutionMode) -> Vec<String> {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+    use std::fs;
+
+    #[test]
+    fn rechecks_the_whole_snapshot_including_nested_weights() {
+        let tmp = std::env::temp_dir().join(format!("speakrs-models-{}", std::process::id()));
+        fs::create_dir(&tmp).unwrap();
+        let cache = tmp.join("hub");
+        let repo = hf_hub::Cache::new(cache.clone()).model(HF_REPO.into());
+        let dir = repo.pointer_path("revision");
+        let mode = ExecutionMode::CoreMl;
+        for file in required_files(mode) {
+            let path = dir.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"fixture").unwrap();
+        }
+        repo.create_ref("revision").unwrap();
+        let manager = ModelManager::with_cache_dir(cache).unwrap();
+        assert_eq!(manager.ensure(mode).unwrap(), dir);
+
+        let nested = "wespeaker-fbank.mlmodelc/weights/weight.bin";
+        let weights = dir.join(nested);
+        fs::remove_file(&weights).unwrap();
+        fs::create_dir(&weights).unwrap();
+        let invalid = manager.ensure(mode);
+
+        // A refresh removes an early file after its lookup already succeeded.
+        let removed = resolve_snapshot(ExecutionMode::Cpu, |file| {
+            if file == EMBEDDING_ONNX {
+                fs::remove_file(dir.join(PLDA_FILES[0]))?;
+            }
+            Ok(dir.join(file))
+        });
+        fs::remove_dir_all(tmp).unwrap();
+        assert!(invalid.unwrap_err().to_string().contains(nested));
+        assert!(removed.unwrap_err().to_string().contains(PLDA_FILES[0]));
+    }
+
+    #[test]
+    fn revision_changes_stop_resolution_at_the_first_mismatch() {
+        for mode in [
+            ExecutionMode::Cpu,
+            ExecutionMode::Cuda,
+            ExecutionMode::CoreMl,
+        ] {
+            let files = required_files(mode);
+            for changed in 1..files.len() {
+                let mut calls = 0;
+                let error = resolve_snapshot(mode, |file| {
+                    assert_eq!(file, files[calls]);
+                    let revision = if calls == changed { "other" } else { "first" };
+                    calls += 1;
+                    Ok(Path::new(revision).join(file))
+                })
+                .unwrap_err();
+                assert_eq!(calls, changed + 1);
+                assert!(error.to_string().contains("snapshot changed"));
+                assert!(error.to_string().contains(&files[changed]));
+            }
+        }
+    }
 
     #[test]
     fn each_mode_has_one_complete_model_set() {
