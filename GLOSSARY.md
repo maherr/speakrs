@@ -15,3 +15,5 @@ Diarization identifies who spoke when in a recording.
 **Segmentation window** is a ten-second slice of audio. The **step** is the time between the starts of adjacent windows. A final partial window can include silence after the recording ends.
 
 **Embedding session** is a loaded model ready to produce speaker embeddings. A batched session accepts multiple inputs together. A split model separates audio features from the speaker-specific calculation called the **tail**.
+
+**Speaker mask** identifies the frames attributed to one speaker. **Multi-mask embedding** uses several speaker masks with the same audio features to produce separate embeddings.

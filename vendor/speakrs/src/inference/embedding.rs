@@ -34,7 +34,7 @@ pub(crate) use chunk::{ChunkEmbeddingSession, ChunkResourceBundle, ChunkSessionI
 #[cfg(feature = "coreml")]
 use paths::fp32_coreml_path;
 use paths::{
-    multi_mask_model_path, read_min_num_samples, select_mask, split_fbank_batched_model_path,
+    multi_mask_model_paths, read_min_num_samples, select_mask, split_fbank_batched_model_path,
     split_fbank_model_path, split_tail_model_path,
 };
 use tensor::{

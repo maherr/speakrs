@@ -2,7 +2,7 @@ use std::path::Path;
 
 use super::super::{
     CHUNK_SPEAKER_BATCH_SIZE, EmbeddingModel, ExecutionMode, OrtEmbeddingState, PRIMARY_BATCH_SIZE,
-    batched_model_path, configured_primary_batch_size, multi_mask_model_path,
+    batched_model_path, configured_primary_batch_size, multi_mask_model_paths,
     preallocated_run_options, split_fbank_batched_model_path, split_fbank_model_path,
     split_tail_model_path,
 };
@@ -16,7 +16,7 @@ impl OrtEmbeddingState {
         let batch_size = configured_primary_batch_size(mode);
         let fbank = split_fbank_model_path(model_path);
         let tail = split_tail_model_path(model_path, 1);
-        let multi_mask = multi_mask_model_path(model_path, 1);
+        let [multi_mask, batched_multi_mask] = multi_mask_model_paths(model_path);
         let allow_split = mode != ExecutionMode::MiGraphX;
         let use_split = allow_split && fbank.exists() && (tail.exists() || multi_mask.exists());
 
@@ -68,10 +68,8 @@ impl OrtEmbeddingState {
             )?);
         let (multi_mask_session, multi_mask_elapsed) =
             timed!(optional_session(allow_split, &multi_mask)?);
-        let (multi_mask_batched_session, multi_mask_batched_elapsed) = timed!(optional_session(
-            allow_split,
-            &multi_mask_model_path(model_path, PRIMARY_BATCH_SIZE)
-        )?);
+        let (multi_mask_batched_session, multi_mask_batched_elapsed) =
+            timed!(optional_session(allow_split, &batched_multi_mask)?);
 
         let total_ms = (session_elapsed
             + primary_batched_elapsed
@@ -92,7 +90,7 @@ impl OrtEmbeddingState {
             split_tail_b32_ms = split_tail_batched_elapsed.as_millis(),
             split_tail_b64_ms = split_primary_tail_batched_elapsed.as_millis(),
             ort_multi_mask_ms = multi_mask_elapsed.as_millis(),
-            ort_multi_mask_b64_ms = multi_mask_batched_elapsed.as_millis(),
+            ort_multi_mask_b32_ms = multi_mask_batched_elapsed.as_millis(),
             total_ms,
             "Embedding model init",
         );
