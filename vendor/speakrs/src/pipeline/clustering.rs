@@ -16,7 +16,7 @@ impl ChunkEmbeddings {
     pub(super) fn training_set(&self, segmentations: &DecodedSegmentations) -> TrainingEmbeddings {
         let num_frames = segmentations.0.shape()[1] as f32;
         let mut filtered = Vec::new();
-        let mut chunk_indices = Vec::new();
+        let mut row_count = 0;
 
         for chunk_idx in 0..segmentations.0.shape()[0] {
             let single_active: Vec<bool> = segmentations
@@ -38,20 +38,16 @@ impl ChunkEmbeddings {
                 let valid_embedding = embedding.iter().all(|value| value.is_finite());
                 if valid_embedding && clean_frames >= 0.2 * num_frames {
                     filtered.extend(embedding.iter());
-                    chunk_indices.push(chunk_idx);
+                    row_count += 1;
                 }
             }
         }
 
-        let row_count = chunk_indices.len();
-        let embedding_dim = self.0.shape()[2];
-        let mut filtered_embeddings = Array2::<f32>::zeros((row_count, embedding_dim));
-        for (row_idx, values) in filtered.chunks_exact(embedding_dim).enumerate() {
-            filtered_embeddings
-                .slice_mut(s![row_idx, ..])
-                .assign(&ndarray::ArrayView1::from(values));
-        }
-        TrainingEmbeddings(filtered_embeddings)
+        let shape = (row_count, self.0.shape()[2]);
+        TrainingEmbeddings(
+            Array2::from_shape_vec(shape, filtered)
+                .expect("each selected embedding is one full row"),
+        )
     }
 }
 
@@ -402,6 +398,24 @@ pub(crate) fn write_speaker_mask_to_slice(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn training_keeps_finite_rows_with_at_least_one_fifth_clean_speech_in_order() {
+        let mut speech = Array3::zeros((2, 5, 2));
+        speech[[0, 0, 0]] = 1.;
+        speech[[0, 0, 1]] = 1.; // overlap alone does not qualify
+        speech[[0, 1, 1]] = 1.;
+        speech[[1, 0, 0]] = 1.;
+        speech[[1, 1, 1]] = 1.;
+        let embeddings = ChunkEmbeddings(ndarray::array![
+            [[1., 2.], [3., 4.]],
+            [[5., 6.], [f32::NAN, 8.]]
+        ]);
+        let rows = embeddings.training_set(&DecodedSegmentations(speech));
+        assert_eq!(rows.0, ndarray::array![[3., 4.], [5., 6.]]);
+        let silence = DecodedSegmentations(Array3::zeros((2, 5, 2)));
+        assert_eq!(embeddings.training_set(&silence).0.dim(), (0, 2));
+    }
 
     /// Verify write_speaker_mask_to_slice matches clean_masks + select_speaker_weights
     fn assert_matches_original(seg: &Array2<f32>, audio_len: usize, min_num_samples: usize) {

@@ -42,44 +42,6 @@ fn extract_embeddings(
         .map(|chunk_embeddings| chunk_embeddings.0)
 }
 
-fn filter_embeddings(
-    segmentations: &Array3<f32>,
-    embeddings: &Array3<f32>,
-) -> (Array2<f32>, Vec<usize>, Vec<usize>) {
-    let num_frames = segmentations.shape()[1] as f32;
-    let mut filtered = Vec::new();
-    let mut chunk_indices = Vec::new();
-    let mut speaker_indices = Vec::new();
-
-    for chunk_idx in 0..segmentations.shape()[0] {
-        let single_active: Vec<bool> = segmentations
-            .slice(s![chunk_idx, .., ..])
-            .rows()
-            .into_iter()
-            .map(|row| (row.iter().copied().sum::<f32>() - 1.0).abs() < 1e-6)
-            .collect();
-        for speaker_idx in 0..segmentations.shape()[2] {
-            let clean_frames = segmentations
-                .slice(s![chunk_idx, .., speaker_idx])
-                .iter()
-                .zip(single_active.iter())
-                .filter_map(|(value, is_single_active)| is_single_active.then_some(*value))
-                .sum::<f32>();
-            let embedding = embeddings.slice(s![chunk_idx, speaker_idx, ..]);
-            let valid_embedding = embedding.iter().all(|value| value.is_finite());
-            if valid_embedding && clean_frames >= 0.2 * num_frames {
-                filtered.extend(embedding.iter());
-                chunk_indices.push(chunk_idx);
-                speaker_indices.push(speaker_idx);
-            }
-        }
-    }
-
-    let filtered_embeddings =
-        Array2::from_shape_vec((chunk_indices.len(), embeddings.shape()[2]), filtered).unwrap();
-    (filtered_embeddings, chunk_indices, speaker_indices)
-}
-
 #[allow(dead_code)]
 fn chunk_audio<'a>(audio: &'a [f32], seg_model: &SegmentationModel, chunk_idx: usize) -> &'a [f32] {
     chunk_audio_raw(
@@ -314,6 +276,7 @@ fn assert_embedding_tensor_close(actual: &Array3<f32>, expected: &Array3<f32>, e
     }
 }
 
+#[cfg(feature = "coreml")]
 fn assert_segmentation_tensor_matches(actual: &Array3<f32>, expected: &Array3<f32>) {
     for chunk_idx in 0..actual.shape()[0] {
         for frame_idx in 0..actual.shape()[1] {
@@ -363,15 +326,13 @@ fn filter_embeddings_matches_python_fixture() {
     let expected_chunk_idx: Array1<i64> = load_fixture_array1("pipeline_train_chunk_idx.npy");
     let expected_speaker_idx: Array1<i64> = load_fixture_array1("pipeline_train_speaker_idx.npy");
 
-    let (train_embeddings, chunk_idx, speaker_idx) = filter_embeddings(&segmentations, &embeddings);
-
-    assert_eq!(chunk_idx.len(), expected_chunk_idx.len());
-    assert_eq!(speaker_idx.len(), expected_speaker_idx.len());
-    for (lhs, rhs) in chunk_idx.iter().zip(expected_chunk_idx.iter()) {
-        assert_eq!(*lhs as i64, *rhs);
-    }
-    for (lhs, rhs) in speaker_idx.iter().zip(expected_speaker_idx.iter()) {
-        assert_eq!(*lhs as i64, *rhs);
+    let embeddings = ChunkEmbeddings(embeddings);
+    let train_embeddings = embeddings.training_set(&DecodedSegmentations(segmentations)).0;
+    assert_eq!(train_embeddings.dim(), expected_train_embeddings.dim());
+    assert_eq!(train_embeddings.nrows(), expected_chunk_idx.len());
+    assert_eq!(train_embeddings.nrows(), expected_speaker_idx.len());
+    for (i, (&chunk, &speaker)) in expected_chunk_idx.iter().zip(&expected_speaker_idx).enumerate() {
+        assert_eq!(train_embeddings.row(i), embeddings.slice(s![chunk as usize, speaker as usize, ..]));
     }
     for (lhs, rhs) in train_embeddings
         .iter()
