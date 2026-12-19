@@ -6,38 +6,7 @@ use std::time::Instant;
 use ort::ep;
 use ort::session::Session;
 
-#[cfg(unix)]
-fn preload_migraphx_tf_stub() -> Result<Option<libloading::os::unix::Library>, String> {
-    let path = env::var("MIGRAPHX_TF_STUB_PATH").unwrap_or_else(|_| {
-        let data = env::var("XDG_DATA_HOME")
-            .or_else(|_| env::var("HOME").map(|h| format!("{h}/.local/share")))
-            .unwrap_or_default();
-        format!("{data}/gpu-diarization-build/migraphx-install/lib/libmigraphx_tf_stub.so")
-    });
-    let path = PathBuf::from(path);
-    if !path.exists() {
-        return Ok(None);
-    }
-
-    unsafe {
-        libloading::os::unix::Library::open(
-            Some(&path),
-            libloading::os::unix::RTLD_NOW | libloading::os::unix::RTLD_GLOBAL,
-        )
-    }
-    .map(Some)
-    .map_err(|err| {
-        format!(
-            "failed to preload MIGraphX TF stub {}: {err}",
-            path.display()
-        )
-    })
-}
-
-#[cfg(not(unix))]
-fn preload_migraphx_tf_stub() -> Result<Option<()>, String> {
-    Ok(None)
-}
+use speakrs_cli::preload_migraphx_tf_stub;
 
 fn default_segmentation_model() -> PathBuf {
     let cache = env::var("HF_HOME")
@@ -158,15 +127,12 @@ fn main() {
         process::exit(1);
     }
 
-    let _stub = match mode {
-        Mode::Cpu => None,
-        Mode::MiGraphX => match preload_migraphx_tf_stub() {
-            Ok(handle) => handle,
-            Err(err) => {
-                eprintln!("{err}");
-                process::exit(1);
-            }
-        },
+    let _stub = match preload_migraphx_tf_stub(matches!(mode, Mode::MiGraphX)) {
+        Ok(handle) => handle,
+        Err(err) => {
+            eprintln!("{err}");
+            process::exit(1);
+        }
     };
 
     if let Err(err) = init_ort() {

@@ -1,9 +1,8 @@
 use serde::Serialize;
 use speakrs::pipeline::{FRAME_DURATION_SECONDS, FRAME_STEP_SECONDS};
 use speakrs::{ExecutionMode, ModelManager, OwnedDiarizationPipeline};
+use speakrs_cli::preload_migraphx_tf_stub;
 use std::env;
-#[cfg(unix)]
-use std::path::PathBuf;
 use std::process;
 use std::time::Instant;
 
@@ -21,46 +20,6 @@ struct DiarizationResult {
     duration_secs: f64,
     processing_secs: f64,
     execution_mode: &'static str,
-}
-
-#[cfg(unix)]
-fn preload_migraphx_tf_stub(
-    mode: ExecutionMode,
-) -> Result<Option<libloading::os::unix::Library>, String> {
-    if !matches!(mode, ExecutionMode::MiGraphX) {
-        return Ok(None);
-    }
-
-    let path = env::var("MIGRAPHX_TF_STUB_PATH").unwrap_or_else(|_| {
-        let data = env::var("XDG_DATA_HOME")
-            .or_else(|_| env::var("HOME").map(|h| format!("{h}/.local/share")))
-            .unwrap_or_default();
-        format!("{data}/gpu-diarization-build/migraphx-install/lib/libmigraphx_tf_stub.so")
-    });
-    let path = PathBuf::from(path);
-    if !path.exists() {
-        return Ok(None);
-    }
-
-    // RTLD_GLOBAL makes the stub's C++ symbol available to libmigraphx_c.so when ORT loads the EP.
-    unsafe {
-        libloading::os::unix::Library::open(
-            Some(&path),
-            libloading::os::unix::RTLD_NOW | libloading::os::unix::RTLD_GLOBAL,
-        )
-    }
-    .map(Some)
-    .map_err(|err| {
-        format!(
-            "Error preloading MIGraphX TF stub from {}: {err}",
-            path.display()
-        )
-    })
-}
-
-#[cfg(not(unix))]
-fn preload_migraphx_tf_stub(_mode: ExecutionMode) -> Result<Option<()>, String> {
-    Ok(None)
 }
 
 fn parse_mode(value: &str) -> Option<ExecutionMode> {
@@ -192,7 +151,7 @@ fn main() {
 
     eprintln!("Using {} mode", mode.as_str());
 
-    let _migraphx_tf_stub = match preload_migraphx_tf_stub(mode) {
+    let _migraphx_tf_stub = match preload_migraphx_tf_stub(mode == ExecutionMode::MiGraphX) {
         Ok(handle) => handle,
         Err(err) => {
             eprintln!("{err}");
