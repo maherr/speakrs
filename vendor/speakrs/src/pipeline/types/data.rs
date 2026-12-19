@@ -14,13 +14,6 @@ pub(in crate::pipeline) struct PendingEmbedding<'a> {
     pub clean_mask: Vec<f32>,
 }
 
-pub(in crate::pipeline) struct PendingSplitEmbedding {
-    pub chunk_idx: usize,
-    pub speaker_idx: usize,
-    pub fbank_idx: usize,
-    pub weights: Vec<f32>,
-}
-
 /// Decoded powerset segmentations per chunk, shape (chunks, frames, speakers)
 #[derive(Debug, Clone)]
 pub struct DecodedSegmentations(pub Array3<f32>);

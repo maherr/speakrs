@@ -7,10 +7,9 @@ use crate::powerset::PowersetMapping;
 
 use super::config::MIN_SPEAKER_ACTIVITY;
 use super::types::{
-    PendingEmbedding, PendingSplitEmbedding, PipelineError, chunk_audio_raw, flush_masked,
-    flush_split, store_row,
+    PendingEmbedding, PipelineError, SplitBatch, chunk_audio_raw, flush_masked, store_row,
 };
-use super::{clean_masks, select_speaker_weights, write_speaker_mask_to_slice};
+use super::{clean_masks, write_speaker_mask_to_slice};
 
 pub(super) struct ConcurrentEmbeddingResult {
     pub segmentations: Array3<f32>,
@@ -50,13 +49,10 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
         receiver: crossbeam_channel::Receiver<Array2<f32>>,
         embedding_model: &mut EmbeddingModel,
     ) -> Result<ConcurrentEmbeddingResult, PipelineError> {
-        let batch_size = embedding_model.split_primary_batch_size();
-        let min_num_samples = embedding_model.min_num_samples();
         let total_windows = self.total_windows();
         let mut seg_array: Option<Array3<f32>> = None;
-        let mut emb_array: Option<Array3<f32>> = None;
-        let mut pending: Vec<PendingSplitEmbedding> = Vec::with_capacity(batch_size);
-        let mut fbanks: Vec<Array2<f32>> = Vec::new();
+        let mut embeddings = Array3::from_elem((total_windows, self.num_speakers, 256), f32::NAN);
+        let mut batch = SplitBatch::new(embedding_model, &mut embeddings);
         let mut chunk_idx = 0usize;
 
         for raw_window in receiver {
@@ -74,57 +70,11 @@ impl<'a> ConcurrentEmbeddingRunner<'a> {
                 self.window_samples,
                 chunk_idx,
             );
-            let clean = clean_masks(&seg_view);
-
-            let fbank = embedding_model.compute_chunk_fbank(chunk_audio)?;
-            fbanks.push(fbank);
-            let mut current_fbank_idx = fbanks.len() - 1;
-
-            for speaker_idx in 0..self.num_speakers {
-                let Some(weights) = select_speaker_weights(
-                    &seg_view,
-                    &clean,
-                    speaker_idx,
-                    chunk_audio.len(),
-                    min_num_samples,
-                ) else {
-                    continue;
-                };
-                pending.push(PendingSplitEmbedding {
-                    chunk_idx,
-                    speaker_idx,
-                    fbank_idx: current_fbank_idx,
-                    weights,
-                });
-                if pending.len() == batch_size {
-                    let emb = emb_array.get_or_insert_with(|| {
-                        Array3::from_elem((total_windows, self.num_speakers, 256), f32::NAN)
-                    });
-                    flush_split(embedding_model, &pending, &fbanks, emb)?;
-                    pending.clear();
-
-                    // keep the current chunk fbank alive if later speakers in this chunk still need it
-                    if speaker_idx + 1 < self.num_speakers {
-                        let kept_fbank = fbanks.swap_remove(current_fbank_idx);
-                        fbanks.clear();
-                        fbanks.push(kept_fbank);
-                        current_fbank_idx = 0;
-                    } else {
-                        fbanks.clear();
-                    }
-                }
-            }
+            batch.push(chunk_idx, chunk_audio, seg_view)?;
             chunk_idx += 1;
         }
-
-        if !pending.is_empty() {
-            let emb = emb_array.get_or_insert_with(|| {
-                Array3::from_elem((total_windows, self.num_speakers, 256), f32::NAN)
-            });
-            flush_split(embedding_model, &pending, &fbanks, emb)?;
-        }
-
-        self.finalize(seg_array, emb_array, chunk_idx, total_windows)
+        batch.flush()?;
+        self.finalize(seg_array, Some(embeddings), chunk_idx, total_windows)
     }
 
     pub fn run_multi_mask(

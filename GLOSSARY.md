@@ -19,3 +19,5 @@ Diarization identifies who spoke when in a recording.
 **Speaker mask** identifies the frames attributed to one speaker. **Multi-mask embedding** uses several speaker masks with the same audio features to produce separate embeddings.
 
 **Clean mask** keeps only frames without overlapping speech. When too little speech remains, the full speaker mask is used.
+
+**Split embedding batch** groups speaker masks for one tail calculation. Several speakers from a window can share its audio features, even when their masks fall into different batches.

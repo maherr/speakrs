@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use ndarray::{Array2, Array3, s};
 use tracing::info;
 
@@ -9,7 +11,7 @@ use crate::reconstruct::Reconstructor;
 
 use super::{
     ChunkEmbeddings, ChunkLayout, DecodedSegmentations, EmbeddingPath, PendingEmbedding,
-    PendingSplitEmbedding, PipelineError, SpeakerCountTrack,
+    PipelineError, SpeakerCountTrack,
 };
 
 impl DecodedSegmentations {
@@ -125,70 +127,21 @@ impl DecodedSegmentations {
         layout: &ChunkLayout,
         embeddings: &mut Array3<f32>,
     ) -> Result<(), PipelineError> {
-        let batch_size = emb_model.split_primary_batch_size();
-        let num_speakers = self.0.shape()[2];
-        let min_num_samples = emb_model.min_num_samples();
-
-        let mut pending: Vec<PendingSplitEmbedding> = Vec::with_capacity(batch_size);
-        let mut fbanks: Vec<Array2<f32>> = Vec::new();
-        let mut tail_batches = 0usize;
-        let mut active_items = 0usize;
-
-        for chunk_idx in 0..self.0.shape()[0] {
-            let chunk_audio = layout.chunk_audio(audio, chunk_idx);
-            let fbank = emb_model.compute_chunk_fbank(chunk_audio)?;
-            fbanks.push(fbank);
-            let mut current_fbank_idx = fbanks.len() - 1;
-
-            let chunk_segmentations = self.0.slice(s![chunk_idx, .., ..]);
-            let clean_masks = clean_masks(&chunk_segmentations);
-
-            for speaker_idx in 0..num_speakers {
-                let Some(weights) = select_speaker_weights(
-                    &chunk_segmentations,
-                    &clean_masks,
-                    speaker_idx,
-                    chunk_audio.len(),
-                    min_num_samples,
-                ) else {
-                    continue;
-                };
-                active_items += 1;
-                pending.push(PendingSplitEmbedding {
-                    chunk_idx,
-                    speaker_idx,
-                    fbank_idx: current_fbank_idx,
-                    weights,
-                });
-                if pending.len() == batch_size {
-                    flush_split(emb_model, &pending, &fbanks, embeddings)?;
-                    tail_batches += 1;
-                    pending.clear();
-
-                    if speaker_idx + 1 < num_speakers {
-                        let kept_fbank = fbanks.swap_remove(current_fbank_idx);
-                        fbanks.clear();
-                        fbanks.push(kept_fbank);
-                        current_fbank_idx = 0;
-                    } else {
-                        fbanks.clear();
-                    }
-                }
-            }
+        let mut batch = SplitBatch::new(emb_model, embeddings);
+        for chunk_idx in 0..self.nchunks() {
+            batch.push(
+                chunk_idx,
+                layout.chunk_audio(audio, chunk_idx),
+                self.0.slice(s![chunk_idx, .., ..]),
+            )?;
         }
-
-        if !pending.is_empty() {
-            flush_split(emb_model, &pending, &fbanks, embeddings)?;
-            tail_batches += 1;
-        }
-
+        batch.flush()?;
         info!(
-            batches = tail_batches,
-            active_items,
-            total_items = self.0.shape()[0] * num_speakers,
+            batches = batch.active_items.div_ceil(batch.batch_size),
+            active_items = batch.active_items,
+            total_items = self.nchunks() * self.num_speakers(),
             "Split embeddings complete (fbank+tail streaming)"
         );
-
         Ok(())
     }
 
@@ -312,31 +265,87 @@ pub(in crate::pipeline) fn flush_masked(
     Ok(())
 }
 
-pub(in crate::pipeline) fn flush_split(
-    emb_model: &mut EmbeddingModel,
-    pending: &[PendingSplitEmbedding],
-    fbanks: &[Array2<f32>],
-    storage: &mut Array3<f32>,
-) -> Result<(), PipelineError> {
-    let batch_inputs: Vec<_> = pending
-        .iter()
-        .map(|item| SplitTailInput {
-            fbank: &fbanks[item.fbank_idx],
-            weights: &item.weights,
-        })
-        .collect();
-    let batch_embeddings = emb_model.embed_tail_batch_inputs(&batch_inputs)?;
+struct PendingSplitEmbedding {
+    chunk_idx: usize,
+    speaker_idx: usize,
+    fbank: Rc<Array2<f32>>,
+    weights: Vec<f32>,
+}
 
-    for (batch_idx, item) in pending.iter().enumerate() {
-        store_row(
-            storage,
-            item.chunk_idx,
-            item.speaker_idx,
-            batch_embeddings.row(batch_idx),
-        );
+pub(in crate::pipeline) struct SplitBatch<'a> {
+    model: &'a mut EmbeddingModel,
+    output: &'a mut Array3<f32>,
+    pending: Vec<PendingSplitEmbedding>,
+    batch_size: usize,
+    active_items: usize,
+}
+
+impl<'a> SplitBatch<'a> {
+    pub(in crate::pipeline) fn new(
+        model: &'a mut EmbeddingModel,
+        output: &'a mut Array3<f32>,
+    ) -> Self {
+        let batch_size = model.split_primary_batch_size();
+        Self {
+            model,
+            output,
+            pending: Vec::with_capacity(batch_size),
+            batch_size,
+            active_items: 0,
+        }
     }
 
-    Ok(())
+    pub(in crate::pipeline) fn push(
+        &mut self,
+        chunk_idx: usize,
+        audio: &[f32],
+        seg: ndarray::ArrayView2<'_, f32>,
+    ) -> Result<(), PipelineError> {
+        let clean = clean_masks(&seg);
+        // Later speakers can still need this window after a mid-window flush.
+        let fbank = Rc::new(self.model.compute_chunk_fbank(audio)?);
+        for speaker_idx in 0..seg.ncols() {
+            let Some(weights) = select_speaker_weights(
+                &seg,
+                &clean,
+                speaker_idx,
+                audio.len(),
+                self.model.min_num_samples(),
+            ) else {
+                continue;
+            };
+            self.pending.push(PendingSplitEmbedding {
+                chunk_idx,
+                speaker_idx,
+                fbank: Rc::clone(&fbank),
+                weights,
+            });
+            self.active_items += 1;
+            if self.pending.len() == self.batch_size {
+                self.flush()?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::pipeline) fn flush(&mut self) -> Result<(), PipelineError> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let inputs: Vec<_> = self
+            .pending
+            .iter()
+            .map(|item| SplitTailInput {
+                fbank: &item.fbank,
+                weights: &item.weights,
+            })
+            .collect();
+        let rows = self.model.embed_tail_batch_inputs(&inputs)?;
+        for (idx, item) in self.pending.drain(..).enumerate() {
+            store_row(self.output, item.chunk_idx, item.speaker_idx, rows.row(idx));
+        }
+        Ok(())
+    }
 }
 
 pub(in crate::pipeline) fn flush_multi_mask(

@@ -8,11 +8,9 @@ pub use data::{
     BatchInput, ChunkEmbeddings, ChunkSpeakerClusters, DecodedSegmentations, DiarizationResult,
     DiscreteDiarization, InferenceArtifacts, SpeakerCountTrack,
 };
-pub(super) use data::{
-    EmbeddingPath, InferencePath, PendingEmbedding, PendingSplitEmbedding, RawSegmentationWindows,
-};
+pub(super) use data::{EmbeddingPath, InferencePath, PendingEmbedding, RawSegmentationWindows};
 pub use error::PipelineError;
-pub(super) use extract::{flush_masked, flush_split, store_row};
+pub(super) use extract::{SplitBatch, flush_masked, store_row};
 pub(super) use layout::{ChunkLayout, chunk_audio_raw};
 #[cfg(test)]
 pub(super) use layout::{chunk_start_frames, total_output_frames};
