@@ -15,6 +15,7 @@ mod native;
 mod parallel;
 mod run;
 mod tensor;
+pub(crate) use tensor::streaming_total_windows;
 
 /// Errors that can occur during segmentation inference
 #[derive(Debug, thiserror::Error)]
@@ -95,6 +96,9 @@ impl SegmentationModel {
         let window_duration = 10.0;
         let window_samples = (window_duration * sample_rate as f32) as usize;
         let step_samples = (step_duration * sample_rate as f32) as usize;
+        if step_samples == 0 {
+            return Err(ort::Error::new("segmentation step must span at least one sample").into());
+        }
 
         macro_rules! timed {
             ($expr:expr) => {{

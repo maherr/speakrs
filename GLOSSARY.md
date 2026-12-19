@@ -11,3 +11,5 @@ Diarization identifies who spoke when in a recording.
 **Segmentation** identifies speech activity within each audio window. A **speaker embedding** represents the voice of one speaker in that window so voices can be matched across windows.
 
 **Speaker turn** is a time interval attributed to one speaker. Turns from different speakers may overlap.
+
+**Segmentation window** is a ten-second slice of audio. The **step** is the time between the starts of adjacent windows. A final partial window can include silence after the recording ends.
