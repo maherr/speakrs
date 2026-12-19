@@ -212,26 +212,13 @@ fn custom_pipeline_config() -> PipelineConfig {
 }
 
 fn load_wav_samples(path: &Path) -> (Vec<f32>, u32) {
-    let data = std::fs::read(path).unwrap();
-    let sample_rate = u32::from_le_bytes(data[24..28].try_into().unwrap());
-    let bits_per_sample = u16::from_le_bytes(data[34..36].try_into().unwrap());
-    assert_eq!(bits_per_sample, 16);
-
-    let mut pos = 12;
-    while pos + 8 < data.len() {
-        let chunk_id = &data[pos..pos + 4];
-        let chunk_size = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
-        if chunk_id == b"data" {
-            let samples = data[pos + 8..pos + 8 + chunk_size]
-                .chunks_exact(2)
-                .map(|bytes| i16::from_le_bytes([bytes[0], bytes[1]]) as f32 / 32768.0)
-                .collect();
-            return (samples, sample_rate);
-        }
-        pos += 8 + chunk_size;
-    }
-
-    panic!("no data chunk found in WAV");
+    let reader = hound::WavReader::open(path).unwrap();
+    let spec = reader.spec();
+    assert_eq!((spec.channels, spec.bits_per_sample), (1, 16));
+    let samples = reader.into_samples::<i16>()
+        .map(|s| f32::from(s.unwrap()) / 32768.0)
+        .collect();
+    (samples, spec.sample_rate)
 }
 
 fn load_model_or_skip<T>(result: Result<T, ModelLoadError>) -> Option<T> {

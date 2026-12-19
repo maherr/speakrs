@@ -3,10 +3,10 @@ mod support;
 use std::fs;
 use std::path::Path;
 
-use speakrs::pipeline::{DiarizationPipeline, FRAME_DURATION_SECONDS, FRAME_STEP_SECONDS};
+use speakrs::pipeline::{FRAME_DURATION_SECONDS, FRAME_STEP_SECONDS};
 use speakrs::segment::Segment;
 
-use support::{ExampleResult, load_models, load_wav_samples};
+use support::{ExampleResult, diarize};
 
 struct TranscriptRow {
     start: f64,
@@ -28,12 +28,9 @@ fn main() -> ExampleResult<()> {
     let audio_path = Path::new(&args[2]);
     let transcript_path = Path::new(&args[3]);
 
-    let mut models = load_models(models_dir)?;
-    let audio = load_wav_samples(audio_path)?;
-    let mut pipeline = DiarizationPipeline::new(&mut models.0, &mut models.1, models_dir)?;
-    let result = pipeline.run(&audio)?;
+    let result = diarize(models_dir, audio_path)?;
 
-    let mut exclusive = result.discrete_diarization.clone();
+    let mut exclusive = result.discrete_diarization;
     exclusive.make_exclusive();
     let segments = exclusive.to_segments(FRAME_STEP_SECONDS, FRAME_DURATION_SECONDS);
     let transcript = load_transcript(transcript_path)?;

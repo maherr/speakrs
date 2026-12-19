@@ -2,9 +2,7 @@ mod support;
 
 use std::path::Path;
 
-use speakrs::pipeline::DiarizationPipeline;
-
-use support::{ExampleResult, file_id_from_path, load_models, load_wav_samples};
+use support::{ExampleResult, diarize, file_id_from_path};
 
 fn main() -> ExampleResult<()> {
     support::init_tracing();
@@ -21,10 +19,7 @@ fn main() -> ExampleResult<()> {
         .cloned()
         .unwrap_or_else(|| file_id_from_path(audio_path));
 
-    let mut models = load_models(models_dir)?;
-    let audio = load_wav_samples(audio_path)?;
-    let mut pipeline = DiarizationPipeline::new(&mut models.0, &mut models.1, models_dir)?;
-    let result = pipeline.run(&audio)?;
+    let result = diarize(models_dir, audio_path)?;
 
     print!("{}", result.rttm(&file_id));
     Ok(())
