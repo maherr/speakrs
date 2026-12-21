@@ -1,8 +1,8 @@
 # Architecture debt log
 
-**Last updated:** 2026-12-19 18:08 -0500
+**Last updated:** 2026-12-21
 
-**35 opened, 29 paid, 6 carried.** The first pass paid 28 candidates after `444271d` and recorded seven carries at `dbbb1f0`. One retry paid C5 as P29 in `fcb2719`. The six remaining items include two tooling gaps. Ledger commits are separate from candidate payments.
+**35 opened, 30 paid, 3 closed without work, 2 carried.** The first pass paid 28 candidates after `444271d` and recorded seven carries at `dbbb1f0`. One retry paid C5 as P29 in `fcb2719`. A second retry paid C1 as P30 in `03d4f3f`. The maintainer closed C3, C6 and C7 on 2026-12-21. Ledger commits are separate from candidate payments.
 
 ## Review scope
 
@@ -45,6 +45,7 @@ The deletion test favored a single owner for model sets, session lifetime, batch
 | P27 | `ba7f559` | Share split batching across sequential and concurrent inference. Retain features only for pending masks. |
 | P28 | `44fe2b8` | Use one private timing macro in both model loaders. |
 | P29 | `fcb2719` | Resolve every required file under one snapshot root, then check the complete set before loading. See [C5 retry](#c5-retry). |
+| P30 | `03d4f3f` | C1. Restore the 23 upstream fixtures the library tests read. See [the reference tests](#c1-reference-tests). |
 
 ## C5 retry
 
@@ -58,28 +59,26 @@ The manager now stops on the first mismatched path and checks that every require
 
 ## Carried
 
-- **C1. Upstream fixtures** (`vendor/speakrs/fixtures/`) The package omits the recordings, models and Python reference arrays used by 13 tests. Synthetic outputs cannot establish parity with those references. Restore the matching upstream 0.3.1 fixtures and run the full library suite.
 - **C2. CoreML paths** (`vendor/speakrs/src/inference/{coreml,embedding/native,segmentation/parallel}`, `pipeline/chunk_embedding`) The Apple-only paths still duplicate native model lookup and the 589-frame mask loop. Their worker ordering and buffer lifetimes need an Apple runtime. Compare sequential and parallel CoreML runs before consolidating those paths. Check native tracing after the loader change.
-- **C3. CUDA parity** (`vendor/speakrs/src/inference/embedding/{batch,load/sessions}.rs`) Synthetic CPU models verify shape selection. They cannot verify NVIDIA kernels, memory peaks or numerical accuracy. Compare both CUDA modes on the real model set, including full batches, short tails and reloads.
 - **C4. MIGraphX lifetime and cache** (`vendor/speakrs/src/inference/embedding/session.rs`, `src/bin/ort-migraphx-repro.rs`) The cache checks for a nonempty sibling file. The CPU worker fix does not prove cache compatibility or GPU process teardown. Check cold and warm starts, model replacement, memory during reset and process exit with the matching AMD runtime.
-- **C6. Rust Tear coverage** (`tests/`, `vendor/speakrs/src/pipeline/tests.rs`) The available Tear runbook clears TypeScript local hosts on another platform. Its Rust adapter is unqualified here. Replay the mask, stream and reload properties through an admitted Rust adapter when available.
-- **C7. pstack-tdd availability** (`tests/`) The named skill was absent from the installed skill locations. Native test-first checks ran in its place. Verify the skill source outside this repository before using it on the next pass.
 
-### Missing reference tests under C1
+### Closed without work
 
-The unfiltered run failed on the same 13 absent-file cases before and after the source changes. None were changed to pass by skipping missing data.
+Closed by the maintainer on 2026-12-21. Reopen C3 if a CUDA machine is ever used here.
 
-| Test module | Failing tests |
-| --- | --- |
-| `clustering::ahc` | `cluster_matches_python_fixture` |
-| `clustering::plda` | `batch_matches_single`, `transform_from_models_has_expected_shapes`, `transform_matches_python_fixture` |
-| `clustering::vbx` | `cluster_vbx_matches_python_fixture` |
-| `pipeline` | `assign_embeddings_matches_python_fixture`, `borrowed_pipeline_new_with_config_stores_custom_default_config`, `extract_embeddings_matches_python_fixture`, `filter_embeddings_matches_python_fixture`, `pipeline_builder_applies_custom_default_config_to_build`, `run_inference_only_plus_finish_matches_run_with_config` |
-| `powerset` | `hard_decode_matches_fixture`, `mapping_matrices_match_fixtures` |
+- **C3. CUDA parity.** Needs an NVIDIA GPU.
+- **C6. Rust Tear coverage.** Needs a reviewed Rust adapter. The retained generated-input tests stay.
+- **C7. pstack-tdd availability.** Concerned a missing agent skill, not this code.
+
+## C1 reference tests
+
+The published package leaves out the recordings and Python arrays that 13 tests compare against. `vendor/speakrs/fixtures/` now holds the 23 files those tests read, byte for byte from upstream commit `b3817fff1e567262a1dfbc8096a7d751263ca3c3`, under the same license. The tests also read the downloaded model files through `vendor/speakrs/fixtures/models`, a local link that Git ignores.
+
+On 2026-12-21 the full library command passed 75 tests with none failing and one opt-in test skipped. That test then passed separately. The run used ONNX Runtime 1.26.0 on the CPU with no network.
 
 ## Verification
 
-- Both manifests passed formatting and all-target Clippy with warnings denied. The root suite passed 6 tests. The dynamic library build with CUDA and MIGraphX passed 62 ordinary tests after the retry (60 on the first pass) and 7 doctests. The opt-in native worker test passed separately with ONNX Runtime 1.26.0. The optional metrics suite passed 9 tests. The unfiltered library command remains red for C1.
+- Both manifests passed formatting and all-target Clippy with warnings denied. The root suite passed 6 tests. The dynamic library build with CUDA and MIGraphX passed 62 ordinary tests after the retry (60 on the first pass) and 7 doctests. The opt-in native worker test passed separately with ONNX Runtime 1.26.0. The optional metrics suite passed 9 tests. The unfiltered library command failed only for C1, which was paid later.
 - Checked dynamic loading alone, with each GPU feature separately, with both, and without default features. Confirmed that CoreML still selects Rayon. These are build and resolution checks.
 - Native cases cover 50 flag pairs, 4,440 window layouts and 2,601 threshold combinations. A truncated WAV formerly panicked. A full output device returned a write error with exit status 1.
 - Disposable synthetic ONNX models and WAVs exercised the installed CPU runtime. CLI JSON matched the baseline apart from elapsed time. All four example outputs matched byte for byte. Sequential and concurrent results matched for 16 combinations of durations and session variants plus five split-model cases with three speakers crossing a batch. The two failing-model controls surfaced the originating error.
