@@ -2,10 +2,7 @@
 
 **Last updated:** 2026-12-21
 
-## Waiting on
-
-- [ ] **C2. CoreML paths** Compare sequential and parallel CoreML runs before consolidating those paths. Check native tracing after the loader change. [Evidence and reason](docs/architecture-deslop-log.md#carried)
-- [ ] **C4. MIGraphX lifetime and cache** Check cold and warm starts, model replacement, memory during reset and process exit with the matching AMD runtime. [Evidence and reason](docs/architecture-deslop-log.md#carried)
+Nothing open. C2 and C4 were [closed without work](docs/architecture-deslop-log.md#closed-without-work) on 2026-12-21.
 
 ## Completed
 

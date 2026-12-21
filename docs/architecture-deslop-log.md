@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-21
 
-**35 opened, 30 paid, 3 closed without work, 2 carried.** The first pass paid 28 candidates after `444271d` and recorded seven carries at `dbbb1f0`. One retry paid C5 as P29 in `fcb2719`. A second retry paid C1 as P30 in `03d4f3f`. The maintainer closed C3, C6 and C7 on 2026-12-21. Ledger commits are separate from candidate payments.
+**35 opened, 30 paid, 5 closed without work.** The first pass paid 28 candidates after `444271d` and recorded seven carries at `dbbb1f0`. One retry paid C5 as P29 in `fcb2719`. A second retry paid C1 as P30 in `03d4f3f`. The maintainer closed C2, C3, C4, C6 and C7 on 2026-12-21. Ledger commits are separate from candidate payments.
 
 ## Review scope
 
@@ -57,16 +57,13 @@ The manager now stops on the first mismatched path and checks that every require
 - **Partial directories.** All 11 CPU CLI cases matched their expected outcomes. Complete base and multi-mask sets worked. Removing the optional batch still allowed single-window use. A filter bank plus a multi-mask file without the single tail still fails at initialization. A multi-mask model without the filter bank still fails when features are requested. The retry preserved these existing errors to avoid changing which backend produces embeddings. Failed reload retained the working filter bank. Removing and restoring the batch changed the reported size from 32 to 1 and back.
 - **Isolation.** The retry used locked, offline Cargo builds with an isolated network namespace, synthetic ONNX models and a disposable manifest selecting the installed system OpenBLAS. The tracked static OpenBLAS configuration and both lockfiles are unchanged. The first pass exercised the static build. No live model hub, GPU hardware or upstream reference data was used for the retry.
 
-## Carried
+## Closed without work
+
+Closed by the maintainer on 2026-12-21. Reopen C2 before changing the CoreML paths, C4 before changing the MIGraphX session or cache, and C3 if a CUDA machine is ever used here.
 
 - **C2. CoreML paths** (`vendor/speakrs/src/inference/{coreml,embedding/native,segmentation/parallel}`, `pipeline/chunk_embedding`) The Apple-only paths still duplicate native model lookup and the 589-frame mask loop. Their worker ordering and buffer lifetimes need an Apple runtime. Compare sequential and parallel CoreML runs before consolidating those paths. Check native tracing after the loader change.
-- **C4. MIGraphX lifetime and cache** (`vendor/speakrs/src/inference/embedding/session.rs`, `src/bin/ort-migraphx-repro.rs`) The cache checks for a nonempty sibling file. The CPU worker fix does not prove cache compatibility or GPU process teardown. Check cold and warm starts, model replacement, memory during reset and process exit with the matching AMD runtime.
-
-### Closed without work
-
-Closed by the maintainer on 2026-12-21. Reopen C3 if a CUDA machine is ever used here.
-
 - **C3. CUDA parity.** Needs an NVIDIA GPU.
+- **C4. MIGraphX lifetime and cache** (`vendor/speakrs/src/inference/embedding/session.rs`, `src/bin/ort-migraphx-repro.rs`) The cache checks for a nonempty sibling file. The CPU worker fix does not prove cache compatibility or GPU process teardown. Check cold and warm starts, model replacement, memory during reset and process exit with the matching AMD runtime.
 - **C6. Rust Tear coverage.** Needs a reviewed Rust adapter. The retained generated-input tests stay.
 - **C7. pstack-tdd availability.** Concerned a missing agent skill, not this code.
 
