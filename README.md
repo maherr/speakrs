@@ -33,6 +33,6 @@ For RTTM, use the library's [diarize_wav example](vendor/speakrs/examples/README
 
 ## Development
 
-Run `cargo test --locked --all-targets` for the CLI. The library has its own manifest and lockfile. See the [architecture log](docs/architecture-deslop-log.md) for test coverage and missing upstream fixtures, and the [glossary](GLOSSARY.md) for terminology.
+Run `cargo test --locked --all-targets` for the CLI. The library has its own manifest and lockfile. Its reference tests also need the downloaded model files linked at `vendor/speakrs/fixtures/models`. See the [architecture log](docs/architecture-deslop-log.md) for the full command and test coverage, and the [glossary](GLOSSARY.md) for terminology.
 
 The CLI is MIT licensed. The library is Apache-2.0, by Praveen Perera. The import preserves the [original manifest](vendor/speakrs/Cargo.toml.orig) and [license](vendor/speakrs/LICENSE). It omits upstream Git history.
